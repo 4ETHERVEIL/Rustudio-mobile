@@ -220,6 +220,9 @@ pub struct Editor {
     pub collisions: bool,
     /// Model tab Join Surfaces: drops weld touching faces (JointPairs).
     pub join_surfaces: bool,
+    /// Ribbon "Multi" toggle: a tap on a part adds it to / removes it from the
+    /// selection, standing in for the Shift / Ctrl held on a keyboard.
+    pub touch_multi: bool,
     /// Dragger modes: Physical (DraggerMovementMode.Physical) drags in the
     /// camera plane like Studio's IK dragger; Geometric rests on surfaces.
     pub physical_drag: bool,
@@ -562,6 +565,7 @@ impl RustudioApp {
             tool: initial_tool,
             collisions: mech::COLLISIONS_ON_BY_DEFAULT,
             join_surfaces: mech::JOIN_SURFACES_ON_BY_DEFAULT,
+            touch_multi: false,
             physical_drag: mech::PHYSICAL_DRAG_BY_DEFAULT,
             part_snap: mech::PART_SNAP_ON_BY_DEFAULT,
             use_bounding_boxes: mech::USE_BOUNDING_BOXES_BY_DEFAULT,

@@ -163,6 +163,13 @@ impl Editor {
             "csg_negate" => (edit && self.can_csg_negate(), None),
             "csg_separate" => (edit && self.can_csg_separate(), None),
             "unlock_all" | "select_all" => (edit, None),
+            // Ribbon buttons that stand in for keyboard shortcuts / held modifiers.
+            "focus" | "rotate_selection" | "tilt_selection" => (edit && sel, None),
+            "rename" | "select_parent" | "select_children" => (edit && sel, None),
+            "toggle_space" => (edit, Some(self.game.local_space)),
+            "collisions" => (edit, Some(self.collisions)),
+            "join_surfaces" => (edit, Some(self.join_surfaces)),
+            "multi_select" => (edit, Some(self.touch_multi)),
             "zoom_in" | "zoom_out" => (true, None),
             "full_screen" => (true, Some(self.game.fullscreen)),
             "view_selector" => {
@@ -877,6 +884,42 @@ impl Editor {
                     self.note_os_clipboard(ctx);
                 }
             }
+            "focus" | "rotate_selection" | "tilt_selection" | "toggle_space" => self.run_action(a),
+            // F2: the Explorer shows the name box, so bring it up first.
+            "rename" => {
+                self.ui.panel_requests.push((Tab::Explorer, None));
+                self.run_action("rename");
+            }
+            "select_parent" => {
+                let dom = &self.game.doc.dom;
+                let root = dom.root_ref();
+                let mut up: Vec<Ref> = Vec::new();
+                for r in &self.game.doc.selection {
+                    if let Some(p) = dom.get_by_ref(*r).map(|i| i.parent()) {
+                        if p != root && !up.contains(&p) {
+                            up.push(p);
+                        }
+                    }
+                }
+                if !up.is_empty() {
+                    self.select(up);
+                }
+            }
+            "select_children" => {
+                let dom = &self.game.doc.dom;
+                let mut down: Vec<Ref> = Vec::new();
+                for r in &self.game.doc.selection {
+                    if let Some(i) = dom.get_by_ref(*r) {
+                        down.extend(i.children().iter().copied());
+                    }
+                }
+                if !down.is_empty() {
+                    self.select(down);
+                }
+            }
+            "collisions" => self.collisions = !self.collisions,
+            "join_surfaces" => self.join_surfaces = !self.join_surfaces,
+            "multi_select" => self.touch_multi = !self.touch_multi,
             "paste_original" => self.run_action("paste"),
             "paste_into_original" => self.run_action("paste_into"),
             "group_folder" => {

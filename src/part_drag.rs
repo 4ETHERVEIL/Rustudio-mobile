@@ -1255,8 +1255,8 @@ impl Editor {
             return;
         }
         // A touch screen has no keys to name: the Turn / Tilt buttons of
-        // src/touch_action_bar.rs stand in for them.
-        if crate::touch_action_bar::wanted() && !rustudio_engine::touch_input::kbm_active() {
+        // src/touch_drag_assist.rs stand in for them.
+        if crate::touch_drag_assist::wanted() && !rustudio_engine::touch_input::kbm_active() {
             return;
         }
         let free: &[(&str, &str)] = &[

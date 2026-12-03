@@ -41,7 +41,7 @@ mod native_loop;
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod editor_joystick;
-pub mod touch_action_bar;
+pub mod touch_drag_assist;
 pub mod graphics_settings;
 pub mod mobile_windows;
 pub mod perf_overlay;

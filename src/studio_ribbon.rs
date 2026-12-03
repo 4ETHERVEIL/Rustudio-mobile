@@ -385,6 +385,15 @@ impl Editor {
         }
         self.rb(ui, "transform", "Transform", "transform", self.tool == Tool::Transform, act);
         divider(ui);
+        // Studio's quick-access Undo / Redo, and Multi: a touch screen has no
+        // Shift / Ctrl to hold while tapping a second part.
+        self.rb(ui, "arrow-back-up", "Undo", "undo", false, act);
+        self.rb(ui, "arrow-forward-up", "Redo", "redo", false, act);
+        if crate::touch_drag_assist::wanted() {
+            let multi = self.touch_multi;
+            self.rb(ui, "select-all", "Multi", "multi_select", multi, act);
+        }
+        divider(ui);
         self.movement_mode_button(ui);
         self.snap_widget(ui);
         divider(ui);
@@ -416,6 +425,8 @@ impl Editor {
                     self.ui_rects.insert("home.character", r);
                     self.rb(ui, "app-window", "GUI", "gui", false, a);
                     self.rb(ui, "file-code", "Script", "script", false, a);
+                    let ins_on = self.action_state("insert_object").1 == Some(true);
+                    self.rb(ui, "plus", "Insert", "insert_object", ins_on, a);
                     self.import_button(ui, a);
                     divider(ui);
                     self.material_quick_button(ui, a);
@@ -426,6 +437,19 @@ impl Editor {
                     let anchored = self.action_state("anchor").1 == Some(true);
                     let r = self.rb(ui, "anchor", "Anchor", "anchor", anchored, a);
                     self.ui_rects.insert("home.anchor", r);
+                    self.rb(ui, "box-multiple-0", "Ungroup", "ungroup", false, a);
+                    divider(ui);
+                    // Studio's Clipboard group.
+                    self.rb(ui, "clipboard", "Paste", "paste", false, a);
+                    self.rb(ui, "copy", "Copy", "copy", false, a);
+                    self.rb(ui, "scissors", "Cut", "cut", false, a);
+                    self.rb(ui, "copy-plus", "Duplicate", "duplicate", false, a);
+                    self.rb(ui, "trash", "Delete", "delete", false, a);
+                    self.rb(ui, "select-all", "Select All", "select_all", false, a);
+                    self.rb(ui, "zoom-scan", "Focus", "focus", false, a);
+                    self.rb(ui, "pencil", "Rename", "rename", false, a);
+                    self.rb(ui, "arrow-bar-up", "Parent", "select_parent", false, a);
+                    self.rb(ui, "hierarchy-2", "Children", "select_children", false, a);
                     divider(ui);
                     let e = self.ui.panels_open.contains("Explorer");
                     self.rb(ui, "list-tree", "Explorer", "panel_explorer", e, a);
@@ -462,6 +486,34 @@ impl Editor {
                     divider(ui);
                     let align_on = self.action_state("align").1 == Some(true);
                     self.rb(ui, "layout-align-center", "Align", "align", align_on, a);
+                    self.rb(ui, "box-multiple-0", "Ungroup", "ungroup", false, a);
+                    divider(ui);
+                    // Studio's Solid Modeling group.
+                    self.rb(ui, "layers-union", "Union", "csg_union", false, a);
+                    self.rb(ui, "layers-intersect", "Intersect", "csg_intersect", false, a);
+                    self.rb(ui, "layers-subtract", "Negate", "csg_negate", false, a);
+                    self.rb(ui, "separator", "Separate", "csg_separate", false, a);
+                    divider(ui);
+                    // Local / World handles, Collisions, Join Surfaces.
+                    let space = if self.game.local_space { "Local" } else { "World" };
+                    self.rb(ui, "world", space, "toggle_space", self.game.local_space, a);
+                    let col_on = self.collisions;
+                    self.rb(ui, "shield-check", "Collisions", "collisions", col_on, a);
+                    let join_on = self.join_surfaces;
+                    self.rb(ui, "arrows-join", "Join", "join_surfaces", join_on, a);
+                    divider(ui);
+                    self.rb(ui, "rotate-2", "Rotate 90", "rotate_selection", false, a);
+                    self.rb(ui, "rotate-3d", "Tilt 90", "tilt_selection", false, a);
+                    self.rb(ui, "zoom-scan", "Focus", "focus", false, a);
+                    self.rb(ui, "pencil", "Rename", "rename", false, a);
+                    self.rb(ui, "arrow-bar-up", "Parent", "select_parent", false, a);
+                    self.rb(ui, "hierarchy-2", "Children", "select_children", false, a);
+                    divider(ui);
+                    self.rb(ui, "clipboard", "Paste", "paste", false, a);
+                    self.rb(ui, "copy", "Copy", "copy", false, a);
+                    self.rb(ui, "scissors", "Cut", "cut", false, a);
+                    self.rb(ui, "copy-plus", "Duplicate", "duplicate", false, a);
+                    self.rb(ui, "trash", "Delete", "delete", false, a);
                 }
                 RibbonTab::Avatar => {
                     self.ribbon_tools(ui, a);

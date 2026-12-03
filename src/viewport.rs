@@ -1375,6 +1375,8 @@ impl Editor {
             )
         });
         let _ = scroll;
+        // Shift / Ctrl on a keyboard, or the ribbon's Multi toggle on a touch screen.
+        let multi = ctrl || shift || self.touch_multi;
         // While playing (the client's view), the mouse and keys belong to the
         // game: its camera scripts turn and zoom the view.
         let driving = self.game.play_game_input();
@@ -1961,12 +1963,12 @@ impl Editor {
                         self.on_viewport_select_rig_part(r);
                     }
                 } else if matches!(self.tool, Tool::Select | Tool::Move | Tool::Scale | Tool::Rotate | Tool::Transform)
-                    && self.start_part_drag(rect, p, ctrl || shift)
+                    && self.start_part_drag(rect, p, multi)
                 {
                     // Studio: pressing on a part and dragging moves it (src/part_drag.rs).
                 } else {
                     self.marquee = Some(p);
-                    self.marquee_base = if ctrl || shift { self.game.doc.selection.clone() } else { Vec::new() };
+                    self.marquee_base = if multi { self.game.doc.selection.clone() } else { Vec::new() };
                 }
             }
         }
@@ -2015,7 +2017,7 @@ impl Editor {
                         .object_at(p)
                         .or_else(|| self.pick(rect, p, ctx.input(|i| i.modifiers.alt)))
                         .or_else(|| self.pick_rig_joint_pivot(rect, p));
-                    match (hit, ctrl || shift) {
+                    match (hit, multi) {
                         (Some(r), true) => {
                             if let Some(pos) = self.game.doc.selection.iter().position(|s| *s == r) {
                                 self.game.doc.selection.remove(pos);
@@ -2178,12 +2180,9 @@ impl Editor {
         if !self.clean_view {
             self.editor_joystick.draw(&painter, rect, driving, &joystick_cfg);
         }
-        // Touch action bar: Undo / Redo / Copy / Paste / Duplicate / Delete /
-        // Group / tools, so none of them needs a keyboard shortcut. It keeps
-        // to the right of the joystick (src/touch_action_bar.rs).
+        // While a part is dragged, Turn / Tilt buttons stand in for the R / T keys.
         if !driving && !self.game.is_playing() {
-            let avoid = show_joystick.then(|| crate::editor_joystick::joystick_rect(rect, &joystick_cfg));
-            self.draw_touch_action_bar(ui, rect, avoid);
+            self.draw_touch_drag_assist(ui, rect);
         }
         // A Toolbox card dragged here: preview and drop (src/toolbox/glue.rs).
         if !self.game.is_playing()
