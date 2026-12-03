@@ -60,6 +60,14 @@ pub struct PartDrag {
     pub moved: bool,
     /// Physical mode (DraggerMovementMode.Physical): the camera-plane drag.
     physical: Option<PhysDrag>,
+    /// What the last `update_part_drag` was computed from: the view rect, the
+    /// pointer, the camera's view-projection, Shift and Alt. The same inputs
+    /// give the same result, so a frame where a finger rests on the screen
+    /// skips the raycast, the snapping and the property writes (each write
+    /// marks the part dirty, which re-uploads it and re-renders the shadows).
+    last_key: Option<(Rect, Pos2, [f32; 16], bool, bool)>,
+    /// Set by R / T: recompute even though the inputs look unchanged.
+    force: bool,
 }
 
 /// FreeformDragger._updatePhysical: the grab point and the translation last
@@ -822,12 +830,25 @@ impl Editor {
             alt: false,
             moved: false,
             physical,
+            last_key: None,
+            force: false,
         });
         true
     }
 
     /// Moves the carried parts so the selection rests on the surface under `p`.
     pub fn update_part_drag(&mut self, rect: Rect, p: Pos2) {
+        let Some(d) = self.part_drag.as_ref() else {
+            return;
+        };
+        let key = (rect, p, self.game.cam.view_proj(rect).to_cols_array(), d.shift, d.alt);
+        if !d.force && d.last_key.as_ref() == Some(&key) {
+            return;
+        }
+        if let Some(d) = self.part_drag.as_mut() {
+            d.last_key = Some(key);
+            d.force = false;
+        }
         let Some(d) = self.part_drag.as_ref() else {
             return;
         };
@@ -892,6 +913,7 @@ impl Editor {
         if let Some(d) = self.part_drag.as_mut() {
             d.free.turn(axis, m, align);
             d.moved = true;
+            d.force = true;
         }
         self.update_part_drag(rect, p);
     }

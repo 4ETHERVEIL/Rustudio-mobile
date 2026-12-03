@@ -357,8 +357,6 @@ struct RigidTr {
 }
 
 impl RigidTr {
-    const IDENTITY: Self = Self { pos: Vec3::ZERO, rot: Quat::IDENTITY };
-
     fn from_mat4(m: Mat4) -> Self {
         let raw_pos = m.w_axis.truncate();
         let pos = if raw_pos.is_finite() { raw_pos } else { Vec3::ZERO };
@@ -724,33 +722,82 @@ pub(crate) fn parse_gltf_animations(
         };
     }
 
-    // Parse skins[*].inverseBindMatrices so bone rest frames match export_3d.rs's Bone.CFrame
-    // even when a GLB's default node pose differs from its skin bind pose.
-    let mut node_bind_world: HashMap<usize, Mat4> = HashMap::new();
+    // Collect skin bone nodes (joints + skeleton root + intermediate ancestors) matching
+    // export_3d.rs::parse_gltf_skin_bones. All Bone.CFrame values in the imported rig live in
+    // glTF world rest space (`world_rest`), NOT `ibm.inverse()`, so rest_world_bones must use
+    // `world_rest` as well. Non-joint ancestors of skin bones (e.g. root wrappers animated in a
+    // clip) still evaluate into `world_anim` so their motion folds into the root skin bone rather
+    // than becoming unmatched phantom Pose parents.
+    let mut skin_bone_nodes: std::collections::HashSet<usize> = std::collections::HashSet::new();
     if let Some(skins) = json.get("skins").and_then(|v| v.as_array()) {
         for skin in skins {
             let Some(joints) = skin.get("joints").and_then(|v| v.as_array()) else {
                 continue;
             };
-            let Some(ibm_acc) = skin.get("inverseBindMatrices").and_then(|v| v.as_u64()).map(|v| v as usize) else {
-                continue;
-            };
-            let Some(raw) = read_f32s(ibm_acc) else { continue };
-            for (ji, jv) in joints.iter().enumerate() {
-                let Some(ni) = jv.as_u64().map(|v| v as usize) else { continue };
-                let off = ji * 16;
-                if off + 16 > raw.len() {
-                    break;
-                }
-                let mut cols = [0.0f32; 16];
-                cols.copy_from_slice(&raw[off..off + 16]);
-                let ibm = Mat4::from_cols_array(&cols);
-                if ibm.is_finite() && ibm.determinant().abs() > 1e-12 {
-                    node_bind_world.entry(ni).or_insert_with(|| ibm.inverse());
+            let joint_ids: Vec<usize> = joints
+                .iter()
+                .filter_map(|v| v.as_u64().map(|x| x as usize))
+                .filter(|&ni| ni < nodes.len())
+                .collect();
+            for &ni in &joint_ids {
+                skin_bone_nodes.insert(ni);
+            }
+            if let Some(skel_root) = skin
+                .get("skeleton")
+                .and_then(|v| v.as_u64())
+                .map(|x| x as usize)
+                .filter(|&sr| sr < nodes.len())
+            {
+                skin_bone_nodes.insert(skel_root);
+                for &ji in &joint_ids {
+                    let mut chain = Vec::new();
+                    let mut cur = ji;
+                    let mut guard = 0usize;
+                    let mut reached = cur == skel_root;
+                    while !reached && guard < nodes.len() {
+                        let Some(p) = node_parent.get(cur).copied().flatten() else {
+                            break;
+                        };
+                        guard += 1;
+                        if p == skel_root {
+                            reached = true;
+                            break;
+                        }
+                        chain.push(p);
+                        cur = p;
+                    }
+                    if reached {
+                        for anc in chain {
+                            skin_bone_nodes.insert(anc);
+                        }
+                    }
                 }
             }
         }
     }
+    let mut skin_root_bones: Vec<usize> = Vec::new();
+    let mut non_joint_skin_ancestors: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    for &bi in &skin_bone_nodes {
+        let mut has_skin_anc = false;
+        let mut cur = node_parent.get(bi).copied().flatten();
+        let mut guard = 0usize;
+        while let Some(p) = cur {
+            if guard >= nodes.len() {
+                break;
+            }
+            guard += 1;
+            if skin_bone_nodes.contains(&p) {
+                has_skin_anc = true;
+            } else {
+                non_joint_skin_ancestors.insert(p);
+            }
+            cur = node_parent.get(p).copied().flatten();
+        }
+        if !has_skin_anc {
+            skin_root_bones.push(bi);
+        }
+    }
+    skin_root_bones.sort_unstable();
 
     let node_bone_name = |node_idx: usize| -> String {
         let raw_bone = nodes
@@ -820,12 +867,40 @@ pub(crate) fn parse_gltf_animations(
             }
 
             if path == "translation" || path == "rotation" {
-                let bone_name = node_bone_name(node_idx);
-                bone_name_to_raw.entry(bone_name.clone()).or_insert_with(|| {
-                    let idx = raw_bones.len();
-                    raw_bones.push((bone_name, node_idx));
-                    idx
-                });
+                if remap_rig.is_none() && non_joint_skin_ancestors.contains(&node_idx) {
+                    // Fold non-joint ancestor motion into every descendant root skin bone.
+                    for &root_bi in &skin_root_bones {
+                        let mut cur = node_parent.get(root_bi).copied().flatten();
+                        let mut guard = 0usize;
+                        let mut is_desc = false;
+                        while let Some(p) = cur {
+                            if guard >= nodes.len() {
+                                break;
+                            }
+                            guard += 1;
+                            if p == node_idx {
+                                is_desc = true;
+                                break;
+                            }
+                            cur = node_parent.get(p).copied().flatten();
+                        }
+                        if is_desc {
+                            let root_name = node_bone_name(root_bi);
+                            bone_name_to_raw.entry(root_name.clone()).or_insert_with(|| {
+                                let idx = raw_bones.len();
+                                raw_bones.push((root_name, root_bi));
+                                idx
+                            });
+                        }
+                    }
+                } else {
+                    let bone_name = node_bone_name(node_idx);
+                    bone_name_to_raw.entry(bone_name.clone()).or_insert_with(|| {
+                        let idx = raw_bones.len();
+                        raw_bones.push((bone_name, node_idx));
+                        idx
+                    });
+                }
             }
 
             let tuple_mult = if interp == GltfInterp::CubicSpline { 3usize } else { 1usize };
@@ -942,13 +1017,7 @@ pub(crate) fn parse_gltf_animations(
         let ordered_node_indices: Vec<usize> = order.iter().map(|&old_idx| raw_bones[old_idx].1).collect();
         let rest_world_bones: Vec<RigidTr> = ordered_node_indices
             .iter()
-            .map(|&ni| {
-                let m = node_bind_world
-                    .get(&ni)
-                    .copied()
-                    .unwrap_or_else(|| world_rest.get(ni).copied().unwrap_or(Mat4::IDENTITY));
-                RigidTr::from_mat4(m)
-            })
+            .map(|&ni| RigidTr::from_mat4(world_rest.get(ni).copied().unwrap_or(Mat4::IDENTITY)))
             .collect();
 
         let mut rest_local_bones: Vec<RigidTr> = Vec::with_capacity(order.len());
@@ -962,10 +1031,38 @@ pub(crate) fn parse_gltf_animations(
                 None => rest_world_bones[new_idx],
             };
             rest_local_bones.push(rest_local);
+            // Measure rest_local_pos against the actual skin parent bone (when present) so
+            // compute_rig_scale_ratio compares matching Bone.CFrame segments even in partial clips.
+            let rig_rest_local_pos = if remap_rig.is_none() && !skin_bone_nodes.is_empty() {
+                let ni = ordered_node_indices[new_idx];
+                let mut skin_p = None;
+                let mut cur = node_parent.get(ni).copied().flatten();
+                let mut guard = 0usize;
+                while let Some(p) = cur {
+                    if guard >= nodes.len() {
+                        break;
+                    }
+                    guard += 1;
+                    if skin_bone_nodes.contains(&p) {
+                        skin_p = Some(p);
+                        break;
+                    }
+                    cur = node_parent.get(p).copied().flatten();
+                }
+                match skin_p {
+                    Some(p_ni) => RigidTr::from_mat4(world_rest[p_ni])
+                        .inverse()
+                        .mul(rest_world_bones[new_idx])
+                        .pos,
+                    None => rest_local.pos,
+                }
+            } else {
+                rest_local.pos
+            };
             bones.push(GltfBone {
                 name: raw_bones[old_idx].0.clone(),
                 parent,
-                rest_local_pos: rest_local.pos,
+                rest_local_pos: rig_rest_local_pos,
             });
         }
 
@@ -1475,6 +1572,161 @@ impl Editor {
         }
 
         self.error(format!("Unsupported animation format: {}", path.display()));
+    }
+
+    /// Automatically imports all embedded animations from a 3D model file (`.glb`, `.gltf`, `.fbx`)
+    /// into `rig_ref/AnimSaves/` as named `KeyframeSequence` instances. Returns the number of clips imported.
+    pub(crate) fn import_embedded_animations_into(
+        &mut self,
+        rig_ref: Ref,
+        bytes: &[u8],
+        base_dir: Option<&std::path::Path>,
+        fmt: &str,
+        fallback_stem: &str,
+    ) -> usize {
+        use rbx_dom_weak::types::{CFrame, Enum, Matrix3, Variant, Vector3};
+
+        let mut anim_saves_ref: Option<Ref> = None;
+        let mut get_anim_saves = |doc: &mut rustudio_core::doc::Document| -> Ref {
+            if let Some(r) = anim_saves_ref {
+                return r;
+            }
+            let r = if let Some(existing) = doc.find_child(rig_ref, "AnimSaves") {
+                existing
+            } else {
+                doc.insert(rig_ref, InstanceBuilder::new("Folder").with_name("AnimSaves"))
+            };
+            anim_saves_ref = Some(r);
+            r
+        };
+
+        let mut created_kfs: Vec<Ref> = Vec::new();
+        if matches!(fmt, "glb" | "gltf") {
+            if let Ok(clips) = parse_gltf_animations(bytes, base_dir, None) {
+                for clip in clips {
+                    if clip.frames.is_empty() || clip.bones.is_empty() {
+                        continue;
+                    }
+                    let child_bones: Vec<(&str, Vec3)> = clip
+                        .bones
+                        .iter()
+                        .filter(|b| b.parent.is_some())
+                        .map(|b| (b.name.as_str(), b.rest_local_pos))
+                        .collect();
+                    let scale_ratio = compute_rig_scale_ratio(&self.game.doc, rig_ref, &child_bones);
+                    let clip_name = if clip.name.is_empty() {
+                        fallback_stem.to_string()
+                    } else {
+                        clip.name
+                    };
+                    let parent = get_anim_saves(&mut self.game.doc);
+                    let kfs = self.game.doc.insert(
+                        parent,
+                        InstanceBuilder::new("KeyframeSequence")
+                            .with_name(clip_name)
+                            .with_property("Loop", true)
+                            .with_property("Priority", Variant::Enum(Enum::from_u32(2))),
+                    );
+                    for (fi, kf) in clip.frames.iter().enumerate() {
+                        let kf_ref = self.game.doc.insert(
+                            kfs,
+                            InstanceBuilder::new("Keyframe")
+                                .with_name(if fi + 1 == clip.frames.len() { "End" } else { "Keyframe" })
+                                .with_property("Time", kf.time),
+                        );
+                        let mut made_poses: Vec<Ref> = Vec::with_capacity(clip.bones.len());
+                        for (bi, bone) in clip.bones.iter().enumerate() {
+                            let parent_ref = bone
+                                .parent
+                                .and_then(|pi| made_poses.get(pi).copied())
+                                .unwrap_or(kf_ref);
+                            let mut cf = kf.poses.get(&bi).copied().unwrap_or_else(|| {
+                                CFrame::new(Vector3::new(0.0, 0.0, 0.0), Matrix3::identity())
+                            });
+                            if (scale_ratio - 1.0).abs() > 1e-4 {
+                                cf.position = Vector3::new(
+                                    cf.position.x * scale_ratio,
+                                    cf.position.y * scale_ratio,
+                                    cf.position.z * scale_ratio,
+                                );
+                            }
+                            let pose_ref = self.game.doc.insert(
+                                parent_ref,
+                                InstanceBuilder::new("Pose")
+                                    .with_name(bone.name.clone())
+                                    .with_property("CFrame", cf)
+                                    .with_property("Weight", 1.0f32),
+                            );
+                            made_poses.push(pose_ref);
+                        }
+                    }
+                    created_kfs.push(kfs);
+                }
+            }
+        } else if fmt == "fbx" {
+            if let Ok(sc) = rustudio_core::fbx_anim::read_skinned_bones(bytes) {
+                if !sc.times.is_empty() && !sc.bones.is_empty() {
+                    let child_bones: Vec<(&str, Vec3)> = sc
+                        .bones
+                        .iter()
+                        .filter(|b| b.parent.is_some())
+                        .map(|b| (b.name.as_str(), b.rest_local.pos.as_vec3()))
+                        .collect();
+                    let scale_ratio = compute_rig_scale_ratio(&self.game.doc, rig_ref, &child_bones);
+                    let clip_name = if sc.name.is_empty() {
+                        fallback_stem.to_string()
+                    } else {
+                        sc.name
+                    };
+                    let parent = get_anim_saves(&mut self.game.doc);
+                    let kfs = self.game.doc.insert(
+                        parent,
+                        InstanceBuilder::new("KeyframeSequence")
+                            .with_name(clip_name)
+                            .with_property("Loop", true)
+                            .with_property("Priority", Variant::Enum(Enum::from_u32(2))),
+                    );
+                    for (fi, &time) in sc.times.iter().enumerate() {
+                        let kf_ref = self.game.doc.insert(
+                            kfs,
+                            InstanceBuilder::new("Keyframe")
+                                .with_name(if fi + 1 == sc.times.len() { "End" } else { "Keyframe" })
+                                .with_property("Time", time as f32),
+                        );
+                        let mut made_poses: Vec<Ref> = Vec::with_capacity(sc.bones.len());
+                        for bone in &sc.bones {
+                            let parent_ref = bone
+                                .parent
+                                .and_then(|pi| made_poses.get(pi).copied())
+                                .unwrap_or(kf_ref);
+                            let cf = bone.poses.get(fi).map_or_else(
+                                || CFrame::new(Vector3::new(0.0, 0.0, 0.0), Matrix3::identity()),
+                                |xf| {
+                                    let pos = xf.pos.as_vec3() * scale_ratio;
+                                    let rot = xf.rot.as_mat3();
+                                    let safe_pos = if pos.is_finite() { pos } else { Vec3::ZERO };
+                                    let safe_rot = if rot.is_finite() { rot } else { Mat3::IDENTITY };
+                                    rustudio_core::math::Xform { pos: safe_pos, rot: safe_rot }.to_cframe()
+                                },
+                            );
+                            let pose_ref = self.game.doc.insert(
+                                parent_ref,
+                                InstanceBuilder::new("Pose")
+                                    .with_name(bone.name.clone())
+                                    .with_property("CFrame", cf)
+                                    .with_property("Weight", 1.0f32),
+                            );
+                            made_poses.push(pose_ref);
+                        }
+                    }
+                    created_kfs.push(kfs);
+                }
+            }
+        }
+        if let Some(saves) = anim_saves_ref {
+            self.explorer.expanded.insert(saves);
+        }
+        created_kfs.len()
     }
 
     /// Phase 2A: Imports a local image (PNG/JPG/WEBP/BMP/TGA) as an `ImageLabel`
@@ -2108,11 +2360,11 @@ mod tests {
     }
 
     #[test]
-    fn gltf_skin_ibm_differs_from_node_rest_uses_bind_pose() {
-        // Node 0 ("Arm") has bind pose = identity (via skin.inverseBindMatrices),
-        // but its default glTF node rotation is +90° Z (e.g. exported in a posed stance).
-        // Animation rotates Arm to +45° Z.
-        // Bone.CFrame (created by export_3d.rs from IBM^-1) is identity, so Pose.CFrame MUST be +45° Z (NOT -45° Z!).
+    fn gltf_skin_ibm_differs_from_node_rest_uses_world_rest_space() {
+        // export_3d.rs evaluates Bone.CFrame in glTF world rest space (world_xform[joint])
+        // and pre-skins rest vertices by world_xform[joint] * ibm[joint].
+        // Therefore Pose.CFrame MUST be relative to world_rest (NOT ibm.inverse()), even when
+        // IBM has a large mesh-space offset or non-unit scale.
         let mut bin = Vec::new();
         let push_f32s = |bin: &mut Vec<u8>, xs: &[f32]| -> (usize, usize) {
             let off = bin.len();
@@ -2121,10 +2373,10 @@ mod tests {
             }
             (off, bin.len() - off)
         };
-        let ibm_ident = Mat4::IDENTITY.to_cols_array();
+        let ibm_offset = Mat4::from_translation(Vec3::new(-700.0, 1800.0, 190.0)).to_cols_array();
         let q_node_rest = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
         let q_anim = Quat::from_rotation_z(std::f32::consts::FRAC_PI_4);
-        let (off_ibm, len_ibm) = push_f32s(&mut bin, &ibm_ident);
+        let (off_ibm, len_ibm) = push_f32s(&mut bin, &ibm_offset);
         let (off_t, len_t) = push_f32s(&mut bin, &[0.0]);
         let (off_r, len_r) = push_f32s(&mut bin, &[q_anim.x, q_anim.y, q_anim.z, q_anim.w]);
 
@@ -2158,11 +2410,14 @@ mod tests {
 
         let glb = build_test_glb(&json, &bin);
         let clips = parse_gltf_animations(&glb, None, None).expect("parse glb");
-        let xf = rustudio_core::math::Xform::from_cframe(&clips[0].frames[0].poses[&0]);
+        let cf = clips[0].frames[0].poses[&0];
+        let xf = rustudio_core::math::Xform::from_cframe(&cf);
+        assert!(xf.pos.length() < 1e-3, "IBM mesh-space offset leaked into Pose delta: {:?}", xf.pos);
+        let expected = q_node_rest.conjugate() * q_anim;
         let q_out = Quat::from_mat3(&xf.rot).normalize();
         assert!(
-            q_out.dot(q_anim).abs() > 0.9999,
-            "expected +45° Z relative to IBM bind pose, got {:?}",
+            q_out.dot(expected).abs() > 0.9999,
+            "expected -45° Z relative to world_rest, got {:?}",
             q_out
         );
     }
@@ -2198,5 +2453,226 @@ mod tests {
             &[("Spine", Vec3::new(0.0, 1.0, 0.0)), ("Head", Vec3::new(0.0, 2.0, 0.0))],
         );
         assert!((ratio - 3.5714).abs() < 1e-3, "expected 3.5714, got {ratio}");
+    }
+
+    #[test]
+    fn granny_7_glb_imports_all_9_animations_if_present() {
+        let p = std::path::Path::new(
+            "/working_dir/c_9011c79f826bdb1d/user_uploaded_files/ttl=63d/user_uploaded/granny_7.glb",
+        );
+        if !p.exists() {
+            return;
+        }
+        let bytes = std::fs::read(p).expect("read granny_7.glb");
+        let clips = parse_gltf_animations(&bytes, p.parent(), None).expect("parse granny_7.glb anims");
+        let names: Vec<&str> = clips.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(clips.len(), 9, "expected all 9 animations from granny_7.glb, got {:?}", names);
+        for expected in ["idle", "Hit", "Walk", "arrowHit", "Look", "lookBed", "idle_1", "pepperHit", "freezeTrap"] {
+            assert!(names.contains(&expected), "missing clip {expected} in {:?}", names);
+        }
+        let meshes = crate::export_3d::parse_gltf(p, &bytes).expect("parse granny_7.glb meshes");
+        // Build a mock rig Document matching app.rs's Bone hierarchy for scale-ratio verification.
+        let mut doc = rustudio_core::doc::Document::empty();
+        let root = doc.dom.root_ref();
+        let ws = doc.insert(root, InstanceBuilder::new("Workspace"));
+        let model = doc.insert(ws, InstanceBuilder::new("Model").with_name("granny_7"));
+        for m in &meshes {
+            let Some(skin) = &m.skin else { continue };
+            let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+            for pt in &m.positions {
+                if pt.is_finite() {
+                    lo = lo.min(*pt);
+                    hi = hi.max(*pt);
+                }
+            }
+            let centre = (hi + lo) * 0.5;
+            let part = doc.insert(model, InstanceBuilder::new("MeshPart").with_name(m.name.clone()));
+            let mut bone_refs: Vec<Option<Ref>> = vec![None; skin.bones.len()];
+            let mut remaining: Vec<usize> = (0..skin.bones.len()).collect();
+            while !remaining.is_empty() {
+                let mut next = Vec::new();
+                for idx in remaining {
+                    let b = &skin.bones[idx];
+                    if let Some(pi) = b.parent.filter(|&pi| pi < skin.bones.len() && pi != idx) {
+                        if bone_refs[pi].is_none() {
+                            next.push(idx);
+                            continue;
+                        }
+                        let pb = &skin.bones[pi];
+                        let inv = pb.rot.transpose();
+                        let lrot = inv * b.rot;
+                        let lpos = inv * (b.pos - pb.pos);
+                        let cf = CFrame::new(
+                            Vector3::new(lpos.x, lpos.y, lpos.z),
+                            Matrix3::new(
+                                Vector3::new(lrot.x_axis.x, lrot.y_axis.x, lrot.z_axis.x),
+                                Vector3::new(lrot.x_axis.y, lrot.y_axis.y, lrot.z_axis.y),
+                                Vector3::new(lrot.x_axis.z, lrot.y_axis.z, lrot.z_axis.z),
+                            ),
+                        );
+                        bone_refs[idx] = Some(doc.insert(
+                            bone_refs[pi].unwrap(),
+                            InstanceBuilder::new("Bone").with_name(b.name.clone()).with_property("CFrame", cf),
+                        ));
+                    } else {
+                        let lpos = b.pos - centre;
+                        let cf = CFrame::new(
+                            Vector3::new(lpos.x, lpos.y, lpos.z),
+                            Matrix3::new(
+                                Vector3::new(b.rot.x_axis.x, b.rot.y_axis.x, b.rot.z_axis.x),
+                                Vector3::new(b.rot.x_axis.y, b.rot.y_axis.y, b.rot.z_axis.y),
+                                Vector3::new(b.rot.x_axis.z, b.rot.y_axis.z, b.rot.z_axis.z),
+                            ),
+                        );
+                        bone_refs[idx] = Some(doc.insert(
+                            part,
+                            InstanceBuilder::new("Bone").with_name(b.name.clone()).with_property("CFrame", cf),
+                        ));
+                    }
+                }
+                remaining = next;
+            }
+        }
+
+        // Verify rigid head/hand accessories share the exact same Bone.CFrame rest hierarchy
+        // as the skinned body so eyes, teeth, hair, hat, and bat stay locked during all 9 clips.
+        let body_mesh = meshes
+            .iter()
+            .find(|m| m.name == "Object_13" || m.name == "Granny_GrannyBakeLight11_0")
+            .expect("missing skinned body mesh");
+        let body_skin = body_mesh.skin.as_ref().expect("body must be skinned");
+        let body_bones_by_name: HashMap<&str, &crate::export_3d::ImportedBone> = body_skin
+            .bones
+            .iter()
+            .map(|b| (b.name.as_str(), b))
+            .collect();
+        for acc_name in [
+            "Eyes_Eye_0",
+            "Tand_TandUppe_0",
+            "Tand_TandNere_0",
+            "Hair_HairMap1_0",
+            "PREFAB_Hat_Santa1_MAT_Hat_Santa_0",
+            "BatBloody_ASHSEN_2_0",
+        ] {
+            let acc = meshes
+                .iter()
+                .find(|m| m.name == acc_name)
+                .unwrap_or_else(|| panic!("missing accessory {acc_name}"));
+            let acc_skin = acc.skin.as_ref().unwrap_or_else(|| panic!("{acc_name} missing skin"));
+            for b in &acc_skin.bones {
+                let bb = body_bones_by_name
+                    .get(b.name.as_str())
+                    .unwrap_or_else(|| panic!("{acc_name} bone {} missing from body skin", b.name));
+                assert!(
+                    (b.pos - bb.pos).length() < 1e-5 && b.rot.abs_diff_eq(bb.rot, 1e-4),
+                    "{acc_name} bone {} rest pose drifted from body skin",
+                    b.name
+                );
+            }
+        }
+
+        for clip in &clips {
+            assert!(!clip.frames.is_empty(), "clip {} has no frames", clip.name);
+            assert!(!clip.bones.is_empty(), "clip {} has no bones", clip.name);
+            assert!(
+                !clip.bones.iter().any(|b| b.name == "SlendrinaMom"),
+                "clip {} must fold non-joint ancestor SlendrinaMom into skin root rather than emitting a phantom bone",
+                clip.name
+            );
+            let child_bones: Vec<(&str, Vec3)> = clip
+                .bones
+                .iter()
+                .filter(|b| b.parent.is_some())
+                .map(|b| (b.name.as_str(), b.rest_local_pos))
+                .collect();
+            let ratio = compute_rig_scale_ratio(&doc, model, &child_bones);
+            assert!(
+                (ratio - 1.0).abs() < 0.05,
+                "clip {} scale ratio against 1x granny_7 rig must be ~1.0, got {ratio}",
+                clip.name
+            );
+            for frame in &clip.frames {
+                for (&bi, cf) in &frame.poses {
+                    let dp = Vec3::new(cf.position.x, cf.position.y, cf.position.z);
+                    assert!(
+                        dp.is_finite() && dp.length() < 20.0,
+                        "clip {} bone {} has exploded translation delta {:?} (len={})",
+                        clip.name,
+                        clip.bones[bi].name,
+                        dp,
+                        dp.length()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ascii_fbx_and_obj_textures_normalize_cleanly() {
+        let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        let ascii_fbx = format!(
+            "; FBX 7.4.0 project file\n\
+Objects: {{\n\
+    Geometry: 10, \"Geometry::Box\", \"Mesh\" {{\n\
+        Vertices: *9 {{ a: 0,0,0,100,0,0,0,100,0 }}\n\
+        PolygonVertexIndex: *3 {{ a: 0,1,-3 }}\n\
+    }}\n\
+    Model: 20, \"Model::Box\", \"Mesh\" {{}}\n\
+    Material: 30, \"Material::Mat\", \"\" {{}}\n\
+    Texture: 40, \"Texture::Tex\", \"\" {{ RelativeFilename: \"tex.png\" }}\n\
+    Video: 50, \"Video::Vid\", \"Clip\" {{\n\
+        RelativeFilename: \"tex.png\"\n\
+        Content: \"{png_b64}\"\n\
+    }}\n\
+}}\n\
+Connections: {{\n\
+    C: \"OO\", 10, 20\n\
+    C: \"OO\", 20, 0\n\
+    C: \"OO\", 30, 20\n\
+    C: \"OP\", 40, 30, \"DiffuseColor\"\n\
+    C: \"OO\", 50, 40\n\
+}}\n"
+        );
+        let nodes = rustudio_core::fbx::import(ascii_fbx.as_bytes()).expect("import ASCII FBX");
+        let (name, raw_tex) = nodes[0].texture.clone().expect("embedded ASCII FBX texture");
+        let ((w, h), norm) = normalize_image_bytes(Path::new(&name), raw_tex).expect("normalize FBX PNG");
+        assert_eq!((w, h), (1, 1));
+        assert!(norm.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        let obj = "\u{feff}mtllib missing.mtl\r\nv 0 0 0\r\nv 1 0 0\r\nv 0 1 0\r\nf -3 -2 -1\r\n";
+        let parts = rustudio_core::mesh::parse_obj_scene(obj.as_bytes(), None).expect("parse BOM OBJ");
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].mesh.positions.len(), 3);
+    }
+
+    #[test]
+    fn detect_model_format_supports_stl_ply_and_ascii_fbx() {
+        // ASCII STL (even without extension, e.g. Android SAF)
+        let ascii_stl = b"solid tri\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid tri\n";
+        assert_eq!(Editor::detect_model_format(Path::new("cached_blob"), ascii_stl), "stl");
+        assert_eq!(Editor::detect_model_format(Path::new("part.STL"), b"not-yet-parsed"), "stl");
+
+        // Binary STL (80-byte header + 4-byte tri count=1 + 50-byte triangle = 134 bytes)
+        let mut bin_stl = vec![0u8; 80 + 4 + 50];
+        bin_stl[80..84].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(Editor::detect_model_format(Path::new("cached_blob"), &bin_stl), "stl");
+
+        // PLY (magic header without extension and by extension)
+        let ascii_ply = b"ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n";
+        assert_eq!(Editor::detect_model_format(Path::new("cached_blob"), ascii_ply), "ply");
+        assert_eq!(Editor::detect_model_format(Path::new("scan.PLY"), b"ply\r\n"), "ply");
+
+        // ASCII FBX without .fbx extension
+        let ascii_fbx = b"; FBX 7.4.0 project file\nObjects: {}\n";
+        assert_eq!(Editor::detect_model_format(Path::new("cached_blob"), ascii_fbx), "fbx");
+
+        // End-to-end parse_stl and parse_ply into ImportedMesh
+        let stl_meshes = crate::export_3d::parse_stl(Path::new("tri.stl"), ascii_stl).expect("parse_stl");
+        assert_eq!(stl_meshes.len(), 1);
+        assert_eq!(stl_meshes[0].positions.len(), 3);
+
+        let ply_meshes = crate::export_3d::parse_ply(Path::new("tri.ply"), ascii_ply).expect("parse_ply");
+        assert_eq!(ply_meshes.len(), 1);
+        assert_eq!(ply_meshes[0].positions.len(), 3);
     }
 }

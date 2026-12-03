@@ -11,7 +11,9 @@ use rustudio_core::math::{snap, Xform};
 use rustudio_core::mech;
 use rustudio_render::render::LineVertex;
 use rustudio_render::scene::{self, ScenePart};
-use rustudio_engine::theme;
+/// World-space 3D selection and hover highlight defaults (used when Studio Settings has no override).
+const DEFAULT_3D_SELECT_COLOR: Color32 = Color32::from_rgb(37, 99, 235);
+const DEFAULT_3D_HOVER_COLOR: Color32 = Color32::from_rgb(179, 230, 255);
 
 pub const AXIS_COLORS: [Color32; 3] = [
     Color32::from_rgb(232, 76, 61),
@@ -473,11 +475,31 @@ impl Editor {
             self.hover_outline_refs = (None, Vec::new());
             return;
         }
-        let key = (hover, self.game.doc.id, self.game.doc.journal_end());
+        let key = (hover, self.game.doc.id, self.game.doc.tree_revision);
         if self.hover_outline_refs.0 != Some(key) {
-            let refs = std::iter::once(hover)
-                .chain(self.game.doc.dom.descendants_of(hover).map(|i| i.referent()))
-                .collect();
+            let mut refs = Vec::new();
+            let mut stack = vec![hover];
+            while let Some(r) = stack.pop() {
+                let Some(inst) = self.game.doc.dom.get_by_ref(r) else {
+                    continue;
+                };
+                if matches!(
+                    inst.class.as_str(),
+                    "Bone"
+                        | "KeyframeSequence"
+                        | "CurveAnimation"
+                        | "Keyframe"
+                        | "Pose"
+                        | "NumberPose"
+                        | "KeyframeMarker"
+                ) {
+                    continue;
+                }
+                if self.game.scene.get(r).is_some() {
+                    refs.push(r);
+                }
+                stack.extend_from_slice(inst.children());
+            }
             self.hover_outline_refs = (Some(key), refs);
         }
     }
@@ -538,8 +560,27 @@ impl Editor {
             }
         }
         if self.game.doc.selection.len() == 1 {
-            if let Some(pivot) = crate::part_drag::editor_model_pivot(&self.game.doc, self.game.doc.selection[0]) {
+            let sel0 = self.game.doc.selection[0];
+            if self.game.doc.class_of(sel0).as_deref() == Some("Model") {
                 let (mn, mx) = self.selection_bounds()?;
+                let pivot = if let Some(Variant::Ref(pp)) = self.game.doc.prop(sel0, "PrimaryPart") {
+                    if let Some(Variant::CFrame(cf)) = self.game.doc.prop(pp, "CFrame") {
+                        let base = Xform::from_cframe(&cf);
+                        let offset = match self.game.doc.prop(pp, "PivotOffset") {
+                            Some(Variant::CFrame(ocf)) => Xform::from_cframe(&ocf),
+                            _ => Xform { pos: Vec3::ZERO, rot: Mat3::IDENTITY },
+                        };
+                        Xform { pos: base.apply(offset.pos), rot: base.rot * offset.rot }
+                    } else if let Some(Variant::OptionalCFrame(Some(cf))) = self.game.doc.prop(sel0, "WorldPivotData") {
+                        Xform::from_cframe(&cf)
+                    } else {
+                        Xform { pos: (mn + mx) * 0.5, rot: Mat3::IDENTITY }
+                    }
+                } else if let Some(Variant::OptionalCFrame(Some(cf))) = self.game.doc.prop(sel0, "WorldPivotData") {
+                    Xform::from_cframe(&cf)
+                } else {
+                    Xform { pos: (mn + mx) * 0.5, rot: Mat3::IDENTITY }
+                };
                 let half = (mx - pivot.pos).abs().max((mn - pivot.pos).abs());
                 return Some((pivot.pos, if self.game.local_space { pivot.rot } else { Mat3::IDENTITY }, half));
             }
@@ -1227,8 +1268,9 @@ impl Editor {
             painter.circle_filled(cur_tip, 5.5, Color32::from_rgba_unmultiplied(15, 17, 22, 210));
             painter.circle_filled(cur_tip, 4.0, HOVER_COLOR);
 
+            let pal = crate::studio_ui::theme::current();
             let badge_text = format!("{:+.1}°", drag.amount);
-            let galley = painter.layout_no_wrap(badge_text, egui::FontId::proportional(13.0), Color32::WHITE);
+            let galley = painter.layout_no_wrap(badge_text, egui::FontId::proportional(13.0), pal.text);
             let pad = Vec2::new(10.0, 5.0);
             let badge_size = galley.size() + pad * 2.0;
             let anchor = cur_tip + Vec2::new(0.0, -28.0);
@@ -1245,7 +1287,7 @@ impl Editor {
             painter.rect_filled(
                 badge_rect,
                 egui::CornerRadius::same(12),
-                Color32::from_rgba_unmultiplied(20, 22, 28, 232),
+                Color32::from_rgba_unmultiplied(pal.panel.r(), pal.panel.g(), pal.panel.b(), 232),
             );
             painter.rect_stroke(
                 badge_rect,
@@ -1253,7 +1295,7 @@ impl Editor {
                 Stroke::new(1.2, ring_col),
                 egui::StrokeKind::Inside,
             );
-            painter.galley(badge_rect.min + pad, galley, Color32::WHITE);
+            painter.galley(badge_rect.min + pad, galley, pal.text);
         }
     }
 
@@ -1862,6 +1904,8 @@ impl Editor {
         // zero offset, centered X/Y, 14px, white text with black outline, no
         // background box, hidden when behind camera.
         if !self.cloud.collaborator_labels.is_empty() {
+            let pal = crate::studio_ui::theme::current();
+            let outline = Color32::from_rgba_unmultiplied(pal.canvas.r(), pal.canvas.g(), pal.canvas.b(), 210);
             let label_painter = painter.with_clip_rect(rect);
             let font = egui::FontId::proportional(14.0);
             for (world, name) in &self.cloud.collaborator_labels {
@@ -1875,10 +1919,10 @@ impl Editor {
                         egui::Align2::CENTER_CENTER,
                         name,
                         font.clone(),
-                        Color32::BLACK,
+                        outline,
                     );
                 }
-                label_painter.text(point, egui::Align2::CENTER_CENTER, name, font.clone(), Color32::WHITE);
+                label_painter.text(point, egui::Align2::CENTER_CENTER, name, font.clone(), pal.text);
             }
         }
 
@@ -2062,7 +2106,7 @@ impl Editor {
             self.sync_hover_refs(h);
             let refs = std::mem::take(&mut self.hover_outline_refs.1);
             self.draw_outline_union(&painter, rect, &refs,
-                Stroke::new(crate::studio_settings::hover_outline_px(), crate::studio_settings::color("Studio", "Hover Over Color", theme::HOVER_3D)), false);
+                Stroke::new(crate::studio_settings::hover_outline_px(), crate::studio_settings::color("Studio", "Hover Over Color", DEFAULT_3D_HOVER_COLOR)), false);
             self.hover_outline_refs.1 = refs;
         }
         // A free drag hides the handles (Studio draws only the pivot then).
@@ -2129,24 +2173,33 @@ impl Editor {
                 Tool::Rotate | Tool::Select | Tool::None | Tool::Transform => {}
             }
         }
+        let pal = crate::studio_ui::theme::current();
         if let Some((mh, ..)) = moving {
             if let Some((_, pts)) = handles.iter().find(|(h, _)| *h == mh) {
                 let amount = self.drag.as_ref().map(|d| d.amount).unwrap_or(0.0);
                 let text = format!("{}", (amount * 1000.0).round() / 1000.0);
                 let tip = pts[pts.len() - 1] + Vec2::new(-35.0, 30.0);
-                let galley = painter.layout_no_wrap(text, egui::FontId::proportional(15.0), Color32::WHITE);
+                let galley = painter.layout_no_wrap(text, egui::FontId::proportional(15.0), pal.text);
                 let r = Rect::from_center_size(tip, galley.size() + Vec2::new(10.0, 8.0));
-                painter.rect_filled(r, 3.0, Color32::from_rgb(30, 30, 30));
-                painter.rect_stroke(r, 3.0, Stroke::new(1.0, Color32::from_rgb(90, 90, 90)), egui::StrokeKind::Inside);
-                painter.galley(r.min + Vec2::new(5.0, 4.0), galley, Color32::WHITE);
+                painter.rect_filled(
+                    r,
+                    3.0,
+                    Color32::from_rgba_unmultiplied(pal.panel.r(), pal.panel.g(), pal.panel.b(), 232),
+                );
+                painter.rect_stroke(r, 3.0, Stroke::new(1.0, pal.border_strong), egui::StrokeKind::Inside);
+                painter.galley(r.min + Vec2::new(5.0, 4.0), galley, pal.text);
             }
         }
-        // The pivot: a white dot ringed in Select Color at the handles'
+        // The pivot: a contrasting dot ringed in Select Color at the handles'
         // centre (Move / Scale / Rotate / Transform, also mid free drag).
         if !matches!(self.tool, Tool::Select | Tool::None) {
             if let Some(c) = self.gizmo_frame().and_then(|(o, _, _)| self.game.cam.project(rect, o)) {
-                painter.circle_filled(c, 4.5, theme::SELECT);
-                painter.circle_filled(c, 2.5, Color32::WHITE);
+                painter.circle_filled(
+                    c,
+                    4.5,
+                    crate::studio_settings::color("Studio", "Select Color", DEFAULT_3D_SELECT_COLOR),
+                );
+                painter.circle_filled(c, 2.5, pal.text_on_accent);
             }
         }
         let marquee_end = ui
@@ -2157,11 +2210,15 @@ impl Editor {
         if let (Some(start), Some(end), false) = (self.marquee, marquee_end, self.clean_view) {
             if (end - start).length() > mech::DRAG_SELECT_MIN_PX {
                 let r = Rect::from_two_pos(start, end);
-                painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(90, 170, 255, 30));
+                painter.rect_filled(
+                    r,
+                    0.0,
+                    Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 36),
+                );
                 painter.rect_stroke(
                     r,
                     0.0,
-                    Stroke::new(1.0, Color32::from_rgb(90, 170, 255)),
+                    Stroke::new(1.0, pal.accent),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -2344,9 +2401,51 @@ impl Editor {
             // A skinned mesh: its deformed triangles (Studio's selection
             // box and Highlight trace the drawn shape). Only a mesh with a
             // parsed skinning base can have them (posed_triangles).
-            let posed = sp.mesh_asset.as_ref().filter(|_| *skinned).and_then(|a| rustudio_render::skin::posed_triangles(&self.game.doc, *r, &a.id));
-            let (bounds, tris) = match posed {
-                Some(v) => (triangle_bounds(&v), std::sync::Arc::new(IndexedTris::unshared(&v))),
+            let posed_cached = sp.mesh_asset.as_ref().filter(|_| *skinned).and_then(|a| {
+                #[derive(Clone, Copy, PartialEq, Eq)]
+                struct SkinnedOutlineKey {
+                    doc: u64,
+                    tree: u64,
+                    journal: u64,
+                    r: Ref,
+                    asset_ptr: usize,
+                    asset_len: usize,
+                }
+                thread_local! {
+                    static SKINNED_OUTLINE_CACHE: std::cell::RefCell<
+                        Vec<(SkinnedOutlineKey, Option<(Vec3, Vec3)>, std::sync::Arc<IndexedTris>)>
+                    > = const { std::cell::RefCell::new(Vec::new()) };
+                }
+                let skey = SkinnedOutlineKey {
+                    doc: self.game.doc.id,
+                    tree: self.game.doc.tree_revision,
+                    journal: self.game.doc.journal_end(),
+                    r: *r,
+                    asset_ptr: a.id.as_ptr() as usize,
+                    asset_len: a.id.len(),
+                };
+                if !self.game.is_playing() {
+                    if let Some(hit) = SKINNED_OUTLINE_CACHE.with(|c| {
+                        c.borrow().iter().find(|(k, _, _)| *k == skey).map(|(_, b, t)| (*b, t.clone()))
+                    }) {
+                        return Some(hit);
+                    }
+                }
+                let v = rustudio_render::skin::posed_triangles(&self.game.doc, *r, &a.id)?;
+                let entry = (triangle_bounds(&v), std::sync::Arc::new(IndexedTris::unshared(&v)));
+                if !self.game.is_playing() {
+                    SKINNED_OUTLINE_CACHE.with(|c| {
+                        let mut v = c.borrow_mut();
+                        if v.len() >= 32 {
+                            v.remove(0);
+                        }
+                        v.push((skey, entry.0, entry.1.clone()));
+                    });
+                }
+                Some(entry)
+            });
+            let (bounds, tris) = match posed_cached {
+                Some((b, t)) => (b, t),
                 None => {
                     let t = asset.as_deref().map(Vec::as_slice).unwrap_or_else(|| rustudio_render::render::outline_triangles(d.mesh));
                     let e = cache.bounds
@@ -2398,6 +2497,38 @@ impl Editor {
         }
     }
 
+    fn cached_rig_overlay_joints(&self, rig_r: Ref) -> std::rc::Rc<Vec<(Ref, Ref, Vec3)>> {
+        thread_local! {
+            static RIG_OVERLAY_CACHE: std::cell::RefCell<
+                Option<((u64, u64, Ref), std::rc::Rc<Vec<(Ref, Ref, Vec3)>>)>
+            > = const { std::cell::RefCell::new(None) };
+        }
+        let key = (self.game.doc.id, self.game.doc.tree_revision, rig_r);
+        RIG_OVERLAY_CACHE.with(|c| {
+            let mut borrow = c.borrow_mut();
+            if let Some((k, v)) = borrow.as_ref() {
+                if *k == key {
+                    return v.clone();
+                }
+            }
+            let rig = rustudio_engine::rig::Rig::read(&self.game.doc, rig_r);
+            let list: Vec<(Ref, Ref, Vec3)> = rig
+                .joints
+                .iter()
+                .filter(|j| {
+                    self.game
+                        .doc
+                        .class_of(j.motor)
+                        .is_some_and(|cl| matches!(cl.as_str(), "Motor6D" | "AnimationConstraint"))
+                })
+                .map(|j| (j.part0, j.part1, j.c0.pos))
+                .collect();
+            let rc = std::rc::Rc::new(list);
+            *borrow = Some((key, rc.clone()));
+            rc
+        })
+    }
+
     /// Picks the nearest active rig joint pivot marker within screen-space hit radius (returns `joint.part1`).
     fn pick_rig_joint_pivot(&self, rect: Rect, p: Pos2) -> Option<Ref> {
         if !self.ui.anim.anim_open {
@@ -2407,26 +2538,21 @@ impl Editor {
         if !self.game.doc.exists(rig_r) {
             return None;
         }
-        let rig = rustudio_engine::rig::Rig::read(&self.game.doc, rig_r);
+        let joints = self.cached_rig_overlay_joints(rig_r);
+        if joints.is_empty() {
+            return None;
+        }
         let hit_r = if cfg!(target_os = "android") { 18.0 } else { 11.0 };
         let mut best: Option<(f32, Ref)> = None;
-        for j in &rig.joints {
-            if !self
-                .game
-                .doc
-                .class_of(j.motor)
-                .is_some_and(|c| matches!(c.as_str(), "Motor6D" | "AnimationConstraint"))
-            {
-                continue;
-            }
-            let Some(p0) = self.game.scene.get(j.part0) else {
+        for &(part0, part1, c0_pos) in joints.iter() {
+            let Some(p0) = self.game.scene.get(part0) else {
                 continue;
             };
-            let pivot = p0.xf.apply(j.c0.pos);
+            let pivot = p0.xf.apply(c0_pos);
             if let Some(sp) = self.game.cam.project(rect, pivot) {
                 let d = (sp - p).length();
                 if d <= hit_r && best.is_none_or(|(bd, _)| d < bd) {
-                    best = Some((d, j.part1));
+                    best = Some((d, part1));
                 }
             }
         }
@@ -2441,7 +2567,10 @@ impl Editor {
         if !self.game.doc.exists(rig_r) {
             return;
         }
-        let rig = rustudio_engine::rig::Rig::read(&self.game.doc, rig_r);
+        let joints = self.cached_rig_overlay_joints(rig_r);
+        if joints.is_empty() {
+            return;
+        }
         let sel_joint_name = self.ui.anim.selected_joint_name();
         let stick_col = Color32::from_rgba_unmultiplied(110, 210, 255, 130);
         let stick_sel_col = Color32::from_rgba_unmultiplied(255, 212, 82, 210);
@@ -2450,28 +2579,20 @@ impl Editor {
         let pivot_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(12, 20, 30, 220));
         let pivot_sel_stroke = Stroke::new(1.5, Color32::BLACK);
 
-        for j in &rig.joints {
-            if !self
-                .game
-                .doc
-                .class_of(j.motor)
-                .is_some_and(|c| matches!(c.as_str(), "Motor6D" | "AnimationConstraint"))
-            {
-                continue;
-            }
-            let Some(p0) = self.game.scene.get(j.part0) else {
+        for &(part0, part1, c0_pos) in joints.iter() {
+            let Some(p0) = self.game.scene.get(part0) else {
                 continue;
             };
-            let Some(p1) = self.game.scene.get(j.part1) else {
+            let Some(p1) = self.game.scene.get(part1) else {
                 continue;
             };
-            let pivot_w = p0.xf.apply(j.c0.pos);
-            let is_sel = self.game.doc.selection.contains(&j.part1)
+            let pivot_w = p0.xf.apply(c0_pos);
+            let is_sel = self.game.doc.selection.contains(&part1)
                 || sel_joint_name.is_some_and(|n| {
                     self.game
                         .doc
                         .dom
-                        .get_by_ref(j.part1)
+                        .get_by_ref(part1)
                         .is_some_and(|i| i.name == n)
                 });
             let Some(piv_s) = self.game.cam.project(rect, pivot_w) else {
@@ -2500,7 +2621,7 @@ impl Editor {
         // Studio Settings > Selection: Selection Color, Selection Line Thickness.
         let refs = self.selected_parts_shared();
         self.draw_outline_union(painter, rect, &refs,
-            Stroke::new(crate::studio_settings::selection_outline_px(), crate::studio_settings::color("Studio", "Select Color", theme::SELECT)), true);
+            Stroke::new(crate::studio_settings::selection_outline_px(), crate::studio_settings::color("Studio", "Select Color", DEFAULT_3D_SELECT_COLOR)), true);
         if self.ui.anim.anim_open {
             self.draw_rig_skeleton_overlay(painter, rect);
         }
@@ -2608,11 +2729,20 @@ impl Editor {
     fn draw_viewport_hud(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let area = Self::view_selector_rect(rect);
         let p = ui.painter().clone();
+        let pal = crate::studio_ui::theme::current();
         if let Some(drag) = &self.drag {
             let unit = if drag.handle.tool == Tool::Rotate { "°" } else { " studs" };
-            p.text(rect.min + Vec2::splat(10.0), egui::Align2::LEFT_TOP,
-                format!("{}: {:+.2}{unit}", drag.handle.tool.label(), drag.amount),
-                egui::FontId::proportional(13.0), theme::TEXT);
+            let text = format!("{}: {:+.2}{unit}", drag.handle.tool.label(), drag.amount);
+            let galley = p.layout_no_wrap(text, egui::FontId::proportional(13.0), pal.text);
+            let pad = Vec2::new(8.0, 4.0);
+            let pill = Rect::from_min_size(rect.min + Vec2::splat(10.0), galley.size() + pad * 2.0);
+            p.rect_filled(
+                pill,
+                4.0,
+                Color32::from_rgba_unmultiplied(pal.panel.r(), pal.panel.g(), pal.panel.b(), 215),
+            );
+            p.rect_stroke(pill, 4.0, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
+            p.galley(pill.min + pad, galley, pal.text);
         }
         if !self
             .builtin_tools
@@ -2835,7 +2965,7 @@ impl Editor {
                 let r=Rect::from_center_size(c, Vec2::splat(15.0));
                 let response=ui.interact(r, egui::Id::new(("view-turn",offset.x as i32,offset.y as i32)),Sense::click());
                 p.add(egui::Shape::convex_polygon(vec![c+d*5.0,c-d*4.0+t*4.0,c-d*4.0-t*4.0],
-                    if response.hovered() {Color32::from_rgb(95,162,218)} else {Color32::from_gray(190)},Stroke::NONE));
+                    if response.hovered() { pal.accent } else { pal.text_muted }, Stroke::NONE));
                 if response.clicked() && press_started_in_selector && hold_overlay.is_none() {
                     self.game.cam.animate_view(direction);
                 }
@@ -4556,7 +4686,8 @@ impl Editor {
     /// Draws Roblox Studio's 2D blue rotated selection box(es), 8 rotated resize handles,
     /// rotation lollipop, AnchorPoint crosshair, smart snap guides, and live UDim2 HUD readout.
     fn draw_gui_selection_overlay(&self, painter: &egui::Painter, viewport: Rect) {
-        let blue = Color32::from_rgb(0, 162, 255);
+        let pal = crate::studio_ui::theme::current();
+        let blue = pal.accent;
         let draw_quad_outline = |quad: [Pos2; 4], stroke: Stroke| {
             for i in 0..4 {
                 painter.line_segment([quad[i], quad[(i + 1) % 4]], stroke);
@@ -4567,7 +4698,7 @@ impl Editor {
         if sel_guis.is_empty() {
             // Passive host outline when a child UI modifier (UIStroke, UICorner, UIShadow, etc.) is selected.
             if let Some((_, host_ob)) = self.selected_gui_modifier_host_box(viewport) {
-                let soft = Color32::from_rgba_unmultiplied(0, 162, 255, 165);
+                let soft = Color32::from_rgba_unmultiplied(blue.r(), blue.g(), blue.b(), 165);
                 draw_quad_outline(host_ob.quad, Stroke::new(1.5, soft));
             }
             return;
@@ -4576,8 +4707,8 @@ impl Editor {
         // Smart alignment guide lines while moving or resizing.
         let active_drag = GUI_DRAG.with(|g| g.borrow().clone());
         if let Some(st) = active_drag.as_ref().filter(|s| s.moved) {
-            let parent_col = Color32::from_rgb(255, 64, 160);
-            let sib_col = Color32::from_rgb(0, 180, 255);
+            let parent_col = pal.danger;
+            let sib_col = pal.info;
             if let Some(gx) = st.snap_x {
                 let col = if gx.is_parent { parent_col } else { sib_col };
                 painter.line_segment(
@@ -4600,7 +4731,7 @@ impl Editor {
 
         if sel_guis.len() > 1 {
             // Multi-select: subtle blue outlines on every selected GuiObject + combined group box.
-            let soft = Color32::from_rgba_unmultiplied(0, 162, 255, 160);
+            let soft = Color32::from_rgba_unmultiplied(blue.r(), blue.g(), blue.b(), 160);
             let mut group = Rect::NOTHING;
             for (_, ob) in &sel_guis {
                 draw_quad_outline(ob.quad, Stroke::new(1.25, soft));
@@ -4630,24 +4761,28 @@ impl Editor {
                 let hy = ob.uy * handle_half;
                 for (_, c) in ob.handle_centers() {
                     let pts = vec![c - hx - hy, c + hx - hy, c + hx + hy, c - hx + hy];
-                    painter.add(egui::Shape::convex_polygon(pts, Color32::WHITE, Stroke::new(1.5, blue)));
+                    painter.add(egui::Shape::convex_polygon(pts, pal.panel, Stroke::new(1.5, blue)));
                 }
             }
             // Rotation lollipop handle along local -Y.
             let (rot_c, rot_base) = ob.rotate_lollipop(viewport);
             painter.line_segment([rot_base, rot_c], Stroke::new(1.5, blue));
             let rot_r = if precise { 4.5 } else { 6.0 };
-            painter.circle_filled(rot_c, rot_r, Color32::WHITE);
+            painter.circle_filled(rot_c, rot_r, pal.panel);
             painter.circle_stroke(rot_c, rot_r, Stroke::new(1.5, blue));
             if pos_locked {
                 let font = egui::FontId::proportional(10.0);
-                let galley = painter.layout_no_wrap("Layout".into(), font, Color32::WHITE);
+                let galley = painter.layout_no_wrap("Layout".into(), font, pal.text_on_accent);
                 let pill = Rect::from_min_size(
                     Pos2::new(hud_anchor_rect.left(), (hud_anchor_rect.top() - 18.0).max(viewport.top() + 2.0)),
                     galley.size() + Vec2::new(8.0, 2.0),
                 );
-                painter.rect_filled(pill, 3.0, Color32::from_rgba_unmultiplied(0, 120, 210, 210));
-                painter.galley(pill.min + Vec2::new(4.0, 1.0), galley, Color32::WHITE);
+                painter.rect_filled(
+                    pill,
+                    3.0,
+                    Color32::from_rgba_unmultiplied(blue.r(), blue.g(), blue.b(), 220),
+                );
+                painter.galley(pill.min + Vec2::new(4.0, 1.0), galley, pal.text_on_accent);
             }
             // AnchorPoint crosshair in rotated local frame.
             let anchor = match self.game.doc.prop(r, "AnchorPoint") {
@@ -4658,7 +4793,7 @@ impl Editor {
             let d = 5.5;
             painter.line_segment([ap - ob.ux * d, ap + ob.ux * d], Stroke::new(1.5, blue));
             painter.line_segment([ap - ob.uy * d, ap + ob.uy * d], Stroke::new(1.5, blue));
-            painter.circle_filled(ap, 2.5, Color32::WHITE);
+            painter.circle_filled(ap, 2.5, pal.panel);
             painter.circle_stroke(ap, 2.5, Stroke::new(1.5, blue));
         }
 
@@ -4705,7 +4840,7 @@ impl Editor {
                 }
             };
             let font = egui::FontId::monospace(11.0);
-            let galley = painter.layout_no_wrap(label, font, Color32::WHITE);
+            let galley = painter.layout_no_wrap(label, font, pal.text);
             let pill_sz = galley.size() + Vec2::new(10.0, 4.0);
             let pill_pos = Pos2::new(
                 (hud_anchor_rect.center().x - pill_sz.x * 0.5)
@@ -4713,9 +4848,13 @@ impl Editor {
                 (hud_anchor_rect.top() - pill_sz.y - 6.0).max(viewport.top() + 4.0),
             );
             let pill = Rect::from_min_size(pill_pos, pill_sz);
-            painter.rect_filled(pill, 4.0, Color32::from_rgba_unmultiplied(20, 24, 30, 232));
+            painter.rect_filled(
+                pill,
+                4.0,
+                Color32::from_rgba_unmultiplied(pal.panel.r(), pal.panel.g(), pal.panel.b(), 232),
+            );
             painter.rect_stroke(pill, 4.0, Stroke::new(1.0, blue), egui::StrokeKind::Inside);
-            painter.galley(pill.min + Vec2::new(5.0, 2.0), galley, Color32::WHITE);
+            painter.galley(pill.min + Vec2::new(5.0, 2.0), galley, pal.text);
         }
     }
 
@@ -4754,13 +4893,14 @@ impl Editor {
         } else {
             (viewport.bottom() - bar_h - 10.0).max(viewport.top() + 6.0)
         };
+        let pal = crate::studio_ui::theme::current();
         let area_resp = egui::Area::new(egui::Id::new("gui_quick_actions_bar"))
             .order(egui::Order::Foreground)
             .fixed_pos(Pos2::new(x, y))
             .show(ui.ctx(), |ui| {
                 egui::Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(24, 26, 32, 238))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(56, 62, 74)))
+                    .fill(Color32::from_rgba_unmultiplied(pal.panel.r(), pal.panel.g(), pal.panel.b(), 238))
+                    .stroke(Stroke::new(1.0, pal.border))
                     .corner_radius(egui::CornerRadius::same(7))
                     .inner_margin(egui::Margin::symmetric(6, 3))
                     .show(ui, |ui| {

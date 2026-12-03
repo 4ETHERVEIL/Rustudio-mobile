@@ -9,7 +9,7 @@
 //! points it at another release feed (for testing).
 
 use crate::studio_ui::theme;
-use egui::{Color32, CornerRadius, RichText, Sense, Stroke, Vec2};
+use egui::{CornerRadius, RichText, Sense, Stroke, Vec2};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// GitHub's latest release: never a draft or a pre-release, so a stable
 /// build is only ever offered stable releases.
-const FEED: &str = "https://api.github.com/repos/GoyDevv/Rustudio-Android/releases/latest";
+const FEED: &str = "https://api.github.com/repos/4ETHERVEIL/Rustudio-mobile/releases/latest";
 const SNOOZE: Duration = Duration::from_secs(12 * 3600);
 
 #[derive(Clone)]
@@ -123,19 +123,20 @@ pub enum Action {
 
 /// Full-width primary accent button with a centered Tabler icon and bold label.
 fn hero_primary_button(ui: &mut egui::Ui, width: f32, icon: &str, label: &str) -> egui::Response {
+    let pal = theme::current();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 42.0), Sense::click());
     let p = ui.painter();
     let fill = if resp.is_pointer_button_down_on() {
-        theme::SELECT_BG
+        pal.accent.gamma_multiply(0.85)
     } else if resp.hovered() {
-        theme::ACCENT_HOVER
+        pal.accent_hover
     } else {
-        theme::ACCENT
+        pal.accent
     };
     p.rect_filled(rect, CornerRadius::same(8), fill);
 
     let font = egui::FontId::proportional(14.0);
-    let galley = p.layout_no_wrap(label.to_string(), font, Color32::WHITE);
+    let galley = p.layout_no_wrap(label.to_string(), font, pal.text_on_accent);
     let icon_sz = 16.0;
     let gap = 8.0;
     let total_w = icon_sz + gap + galley.size().x;
@@ -144,42 +145,43 @@ fn hero_primary_button(ui: &mut egui::Ui, width: f32, icon: &str, label: &str) -
         egui::pos2(start_x + icon_sz * 0.5, rect.center().y),
         Vec2::splat(icon_sz),
     );
-    rustudio_engine::ti::paint(p, icon_rect, icon, Color32::WHITE);
+    rustudio_engine::ti::paint(p, icon_rect, icon, pal.text_on_accent);
     p.galley(
         egui::pos2(start_x + icon_sz + gap, rect.center().y - galley.size().y * 0.5),
         galley,
-        Color32::WHITE,
+        pal.text_on_accent,
     );
     resp
 }
 
-/// Full-width dark secondary button matching the Update Available hero card.
+/// Full-width secondary button matching the Update Available hero card.
 fn hero_secondary_button(ui: &mut egui::Ui, width: f32, label: &str) -> egui::Response {
+    let pal = theme::current();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 40.0), Sense::click());
     let p = ui.painter();
     let fill = if resp.is_pointer_button_down_on() {
-        theme::ACTIVE_TAB
+        pal.tab_active
     } else if resp.hovered() {
-        theme::PILL_HOVER
+        pal.pill_hover
     } else {
-        Color32::from_rgb(34, 38, 49)
+        pal.pill_bg
     };
     p.rect_filled(rect, CornerRadius::same(8), fill);
     p.rect_stroke(
         rect,
         CornerRadius::same(8),
-        Stroke::new(1.0, Color32::from_rgb(47, 53, 69)),
+        Stroke::new(1.0, pal.border),
         egui::StrokeKind::Inside,
     );
     let font = egui::FontId::proportional(13.5);
-    let galley = p.layout_no_wrap(label.to_string(), font, theme::TEXT);
+    let galley = p.layout_no_wrap(label.to_string(), font, pal.text);
     p.galley(
         egui::pos2(
             rect.center().x - galley.size().x * 0.5,
             rect.center().y - galley.size().y * 0.5,
         ),
         galley,
-        theme::TEXT,
+        pal.text,
     );
     resp
 }
@@ -235,6 +237,7 @@ impl Updater {
             Stage::Downloading(_) => ctx.request_repaint_after(Duration::from_millis(100)),
             _ => {}
         }
+        let pal = theme::current();
         let mut action = Action::None;
         let mut close = false;
         let ours = env!("CARGO_PKG_VERSION");
@@ -247,9 +250,9 @@ impl Updater {
                 ui.set_min_size(screen.size());
                 ui.set_max_size(screen.size());
 
-                // Full-panel deep #0F1117 backdrop (consumes pointer events beneath).
+                // Full-panel themed canvas backdrop (consumes pointer events beneath).
                 let bg_resp = ui.allocate_rect(screen, Sense::click_and_drag());
-                ui.painter().rect_filled(bg_resp.rect, 0.0, theme::BG);
+                ui.painter().rect_filled(bg_resp.rect, 0.0, pal.canvas);
 
                 // Top-left Rustudio brand lockup (own bundled app icon + bold "rustudio").
                 let brand_pos = screen.min + Vec2::new(18.0, 14.0);
@@ -262,7 +265,7 @@ impl Updater {
                             RichText::new("rustudio")
                                 .size(15.5)
                                 .strong()
-                                .color(Color32::WHITE),
+                                .color(pal.text),
                         );
                     });
                 });
@@ -297,12 +300,12 @@ impl Updater {
                                     Stage::Available(_) => (
                                         "Update Available",
                                         "A new version of Rustudio is ready to install.",
-                                        Color32::WHITE,
+                                        pal.text,
                                     ),
                                     Stage::Downloading(_) => (
                                         "Downloading Update",
                                         "Downloading the latest version of Rustudio…",
-                                        Color32::WHITE,
+                                        pal.text,
                                     ),
                                     Stage::Installed(_) => (
                                         "Update Ready",
@@ -311,12 +314,12 @@ impl Updater {
                                         } else {
                                             "Restart Rustudio to finish installing the update."
                                         },
-                                        Color32::WHITE,
+                                        pal.text,
                                     ),
                                     Stage::Failed(..) => (
                                         "Update Failed",
                                         "Something went wrong. Nothing was changed.",
-                                        theme::ERROR,
+                                        pal.danger,
                                     ),
                                     _ => unreachable!(),
                                 };
@@ -330,11 +333,11 @@ impl Updater {
                                 ui.label(
                                     RichText::new(subtitle)
                                         .size(13.5)
-                                        .color(theme::TEXT_DIM),
+                                        .color(pal.text_muted),
                                 );
                                 ui.add_space(22.0);
 
-                                // Rounded version info card (#191C24, 1px #2A2F3D border, 10px radius).
+                                // Rounded version info card.
                                 let rel = match &stage {
                                     Stage::Available(r)
                                     | Stage::Downloading(r)
@@ -344,8 +347,8 @@ impl Updater {
                                 };
 
                                 egui::Frame::new()
-                                    .fill(theme::CARD_BG)
-                                    .stroke(Stroke::new(1.0, theme::CARD_BORDER))
+                                    .fill(pal.card)
+                                    .stroke(Stroke::new(1.0, pal.border))
                                     .corner_radius(CornerRadius::same(10))
                                     .inner_margin(egui::Margin::symmetric(18, 14))
                                     .show(ui, |ui| {
@@ -357,7 +360,7 @@ impl Updater {
                                                     RichText::new(format!("Rustudio {}", rel.version))
                                                         .size(16.0)
                                                         .strong()
-                                                        .color(Color32::WHITE),
+                                                        .color(pal.text),
                                                 );
                                                 let meta = match rel.asset_size.filter(|&b| b > 0) {
                                                     Some(sz) => format!(
@@ -369,7 +372,7 @@ impl Updater {
                                                 ui.label(
                                                     RichText::new(meta)
                                                         .size(12.5)
-                                                        .color(theme::TEXT_DIM),
+                                                        .color(pal.text_muted),
                                                 );
                                             });
                                             ui.with_layout(
@@ -378,16 +381,16 @@ impl Updater {
                                                     let notes_btn = egui::Button::new(
                                                         RichText::new("Release Notes")
                                                             .size(12.5)
-                                                            .color(theme::TEXT),
+                                                            .color(pal.text),
                                                     )
                                                     .fill(if self.show_notes {
-                                                        theme::ACTIVE_TAB
+                                                        pal.tab_active
                                                     } else {
-                                                        Color32::from_rgb(34, 38, 49)
+                                                        pal.pill_bg
                                                     })
                                                     .stroke(Stroke::new(
                                                         1.0,
-                                                        Color32::from_rgb(52, 58, 74),
+                                                        pal.border,
                                                     ))
                                                     .corner_radius(CornerRadius::same(6))
                                                     .min_size(Vec2::new(0.0, 30.0));
@@ -419,7 +422,7 @@ impl Updater {
                                                                 ui.label(
                                                                     RichText::new(notes.trim())
                                                                         .size(12.0)
-                                                                        .color(theme::TEXT),
+                                                                        .color(pal.text),
                                                                 );
                                                             },
                                                         );
@@ -433,7 +436,7 @@ impl Updater {
                                                                 egui::Button::new(
                                                                     RichText::new("Open on GitHub")
                                                                         .size(11.5)
-                                                                        .color(theme::ACCENT),
+                                                                        .color(pal.accent),
                                                                 )
                                                                 .frame(false),
                                                             )
@@ -453,14 +456,14 @@ impl Updater {
                                                 let f = self.progress.fraction();
                                                 let bar = egui::ProgressBar::new(f.unwrap_or(0.0))
                                                     .desired_height(6.0)
-                                                    .fill(theme::ACCENT)
+                                                    .fill(pal.accent)
                                                     .corner_radius(3);
                                                 ui.add(if f.is_none() { bar.animate(true) } else { bar });
                                                 ui.add_space(6.0);
                                                 ui.label(
                                                     RichText::new(progress_text(&self.progress))
                                                         .size(12.0)
-                                                        .color(theme::TEXT_DIM),
+                                                        .color(pal.text_muted),
                                                 );
                                             }
                                             Stage::Failed(_, e) => {
@@ -468,7 +471,7 @@ impl Updater {
                                                 ui.label(
                                                     RichText::new(e)
                                                         .size(12.0)
-                                                        .color(theme::ERROR),
+                                                        .color(pal.danger),
                                                 );
                                             }
                                             Stage::Available(_) if source_build() => {
@@ -476,12 +479,12 @@ impl Updater {
                                                 ui.label(
                                                     RichText::new("This copy was built from source. Update it with:")
                                                         .size(12.0)
-                                                        .color(theme::TEXT_DIM),
+                                                        .color(pal.text_muted),
                                                 );
                                                 ui.add_space(6.0);
                                                 egui::Frame::new()
-                                                    .fill(theme::BG)
-                                                    .stroke(Stroke::new(1.0, theme::DIVIDER))
+                                                    .fill(pal.panel_alt)
+                                                    .stroke(Stroke::new(1.0, pal.border))
                                                     .corner_radius(CornerRadius::same(6))
                                                     .inner_margin(egui::Margin::symmetric(10, 6))
                                                     .show(ui, |ui| {
@@ -490,7 +493,7 @@ impl Updater {
                                                             RichText::new("git pull && cargo build --release")
                                                                 .monospace()
                                                                 .size(12.0)
-                                                                .color(theme::TEXT),
+                                                                .color(pal.text),
                                                         );
                                                     });
                                             }
@@ -499,7 +502,7 @@ impl Updater {
                                                 ui.label(
                                                     RichText::new("There's no download for this platform yet.")
                                                         .size(12.0)
-                                                        .color(theme::TEXT_DIM),
+                                                        .color(pal.text_muted),
                                                 );
                                             }
                                             _ => {}
@@ -535,7 +538,7 @@ impl Updater {
                                         ui.label(
                                             RichText::new("Please keep Rustudio open while downloading…")
                                                 .size(12.0)
-                                                .color(theme::TEXT_DIM),
+                                                .color(pal.text_muted),
                                         );
                                     }
                                     Stage::Installed(_) => {
@@ -659,38 +662,139 @@ impl Updater {
 fn agent() -> ureq::Agent {
     rustudio_account::http::agent(
         ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(600)))
-            .timeout_connect(Some(Duration::from_secs(10)))
+            .http_status_as_error(false)
+            .timeout_global(None)
+            .timeout_connect(Some(rustudio_account::http::CONNECT_TIMEOUT))
+            .timeout_recv_response(Some(Duration::from_secs(45)))
+            .timeout_per_read(Some(Duration::from_secs(60)))
+            .max_idle_connections_per_host(rustudio_account::http::MAX_IDLE_CONNECTIONS_PER_HOST)
+            .max_idle_connections(rustudio_account::http::MAX_IDLE_CONNECTIONS)
             .user_agent(concat!("rustudio/", env!("CARGO_PKG_VERSION")))
             .build(),
     )
 }
 
 fn get(url: &str) -> Result<Vec<u8>, String> {
-    let mut resp = agent().get(url).call().map_err(|e| format!("{url}: {e}"))?;
-    resp.body_mut().with_config().limit(1 << 30).read_to_vec().map_err(|e| format!("{url}: {e}"))
+    let (status, bytes) = rustudio_account::http::retry_idempotent(
+        None,
+        |_| {
+            let mut resp = agent().get(url).call()?;
+            let status = resp.status().as_u16();
+            if !(200..300).contains(&status) {
+                return Ok((status, Vec::new()));
+            }
+            let bytes = resp.body_mut().with_config().limit(1 << 30).read_to_vec()?;
+            Ok((status, bytes))
+        },
+        |(status, _)| Some(*status),
+    )
+    .map_err(|e| format!("{url}: {e}"))?;
+    if !(200..300).contains(&status) {
+        return Err(format!("{url}: HTTP {status}"));
+    }
+    Ok(bytes)
 }
 
-/// `get`, counting bytes into `progress` as they arrive.
+/// Resumable download with up to 5 attempts, exponential backoff, and HTTP
+/// `Range: bytes=N-` resume so mid-stream mobile disconnects recover cleanly.
 fn download(url: &str, progress: &Progress) -> Result<Vec<u8>, String> {
     use std::io::Read;
     use std::sync::atomic::Ordering::Relaxed;
-    let mut resp = agent().get(url).call().map_err(|e| format!("{url}: {e}"))?;
-    let total = resp.headers().get("content-length").and_then(|v| v.to_str().ok()?.parse::<u64>().ok()).unwrap_or(0);
-    progress.total.store(total, Relaxed);
+
+    const MAX_ATTEMPTS: usize = 5;
+    let mut out: Vec<u8> = Vec::new();
+    let mut expected_total: u64 = 0;
+    progress.total.store(0, Relaxed);
     progress.done.store(0, Relaxed);
-    let mut reader = resp.body_mut().with_config().limit(1 << 30).reader();
-    let mut out = Vec::with_capacity(total as usize);
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("{url}: {e}"))?;
-        if n == 0 {
-            break;
+
+    let mut last_err = String::new();
+    for attempt in 1..=MAX_ATTEMPTS {
+        let resume_from = out.len() as u64;
+        let mut req = agent().get(url);
+        if resume_from > 0 {
+            req = req.header("Range", &format!("bytes={resume_from}-"));
         }
-        out.extend_from_slice(&buf[..n]);
-        progress.done.store(out.len() as u64, Relaxed);
+        let mut resp = match req.call() {
+            Ok(r) => r,
+            Err(e) => {
+                let retryable = rustudio_account::http::is_transient_ureq_error(&e);
+                last_err = format!("{url}: {e}");
+                if !retryable || attempt == MAX_ATTEMPTS {
+                    return Err(last_err);
+                }
+                std::thread::sleep(rustudio_account::http::retry_backoff(attempt - 1));
+                continue;
+            }
+        };
+
+        let status = resp.status().as_u16();
+        if status == 416 && resume_from > 0 {
+            out.clear();
+            expected_total = 0;
+            progress.done.store(0, Relaxed);
+            continue;
+        }
+        if rustudio_account::http::is_transient_status(status) && attempt < MAX_ATTEMPTS {
+            last_err = format!("{url}: HTTP {status}");
+            std::thread::sleep(rustudio_account::http::retry_backoff(attempt - 1));
+            continue;
+        }
+        if status != 200 && status != 206 {
+            return Err(format!("{url}: HTTP {status}"));
+        }
+
+        let content_len = resp
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
+            .unwrap_or(0);
+        if status == 200 {
+            out.clear();
+            expected_total = content_len;
+            if expected_total > 0 {
+                out.reserve(expected_total.min(64 * 1024 * 1024) as usize);
+            }
+            progress.total.store(expected_total, Relaxed);
+            progress.done.store(0, Relaxed);
+        } else if expected_total == 0 && content_len > 0 {
+            expected_total = resume_from + content_len;
+            progress.total.store(expected_total, Relaxed);
+        }
+
+        let mut reader = resp.body_mut().with_config().limit(1 << 30).reader();
+        let mut buf = [0u8; 64 * 1024];
+        let mut dropped = false;
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    out.extend_from_slice(&buf[..n]);
+                    progress.done.store(out.len() as u64, Relaxed);
+                }
+                Err(e) => {
+                    last_err = format!("{url}: {e}");
+                    if !rustudio_account::http::is_transient_io_error(&e) || attempt == MAX_ATTEMPTS {
+                        return Err(last_err);
+                    }
+                    dropped = true;
+                    break;
+                }
+            }
+        }
+
+        if !dropped && (expected_total == 0 || out.len() as u64 >= expected_total) {
+            return Ok(out);
+        }
+        if attempt == MAX_ATTEMPTS {
+            return Err(if last_err.is_empty() {
+                format!("{url}: incomplete download ({}/{expected_total} bytes)", out.len())
+            } else {
+                last_err
+            });
+        }
+        std::thread::sleep(rustudio_account::http::retry_backoff(attempt - 1));
     }
-    Ok(out)
+    Err(last_err)
 }
 
 /// A release version that orders like semver for the tags rustudio uses:
@@ -805,7 +909,7 @@ fn check() -> Result<Option<Release>, String> {
     let sums = assets.iter().find(|(n, _, _)| n == "SHA256SUMS").map(|(_, u, _)| u.clone());
     Ok(Some(Release {
         version: tag.trim_start_matches('v').to_string(),
-        page: feed["html_url"].as_str().unwrap_or("https://github.com/GoyDevv/Rustudio-Android/releases").to_string(),
+        page: feed["html_url"].as_str().unwrap_or("https://github.com/4ETHERVEIL/Rustudio-mobile/releases").to_string(),
         asset,
         asset_size,
         notes,
@@ -1014,5 +1118,90 @@ mod tests {
         assert!(v("v0.3.2") <= v("v0.3.2"));
         // This build's own version parses, whatever its suffix.
         assert!(version_of(env!("CARGO_PKG_VERSION")).is_some());
+    }
+
+    #[test]
+    fn download_resumes_mid_stream_disconnect_with_range_header() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let payload: Vec<u8> = (0..16_384u32).map(|i| (i % 251) as u8).collect();
+        let split = payload.len() / 2;
+        let payload_srv = payload.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/app.apk", listener.local_addr().unwrap());
+
+        let server = std::thread::spawn(move || {
+            // Attempt 1: advertise full Content-Length, send first half, then drop socket.
+            {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut req = [0u8; 2048];
+                let _ = stream.read(&mut req);
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload_srv.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(&payload_srv[..split]);
+                drop(stream);
+            }
+            // Attempt 2: expect Range: bytes=<split>- and return 206 Partial Content.
+            {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut req = [0u8; 2048];
+                let n = stream.read(&mut req).unwrap_or(0);
+                let req_text = String::from_utf8_lossy(&req[..n]).to_ascii_lowercase();
+                let expected_range = format!("range: bytes={split}-");
+                assert!(
+                    req_text.contains(&expected_range),
+                    "expected `{expected_range}` in request: {req_text}"
+                );
+                let rem = &payload_srv[split..];
+                let header = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nConnection: close\r\n\r\n",
+                    rem.len(),
+                    split,
+                    payload_srv.len() - 1,
+                    payload_srv.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(rem);
+            }
+        });
+
+        let progress = Progress::default();
+        let got = download(&url, &progress).unwrap();
+        server.join().unwrap();
+        assert_eq!(got, payload);
+        assert_eq!(
+            progress.done.load(std::sync::atomic::Ordering::Relaxed),
+            payload.len() as u64
+        );
+    }
+
+    #[test]
+    fn download_fails_immediately_on_404_without_retry() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/missing.apk", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_srv = hits.clone();
+
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            hits_srv.fetch_add(1, Ordering::SeqCst);
+            let mut req = [0u8; 2048];
+            let _ = stream.read(&mut req);
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        });
+
+        let progress = Progress::default();
+        let err = download(&url, &progress).unwrap_err();
+        server.join().unwrap();
+        assert!(err.contains("404"), "{err}");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 }

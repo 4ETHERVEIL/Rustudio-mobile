@@ -29,13 +29,28 @@ use crate::props_layout::{Category, Frame, Row};
 pub(crate) const ROW_H: f32 = 21.0;
 pub(crate) const CAT_H: f32 = 25.0;
 pub(crate) const INDENT: f32 = 25.0;
-pub(crate) const DIVIDER: f32 = 0.48;
+pub(crate) const DIVIDER: f32 = 0.42;
+
+/// Computes the responsive name/label column width proportional to `avail_w`,
+/// keeping property values visible even when the Properties panel is narrowed.
+pub(crate) fn label_col_width(avail_w: f32) -> f32 {
+    if !avail_w.is_finite() || avail_w <= 0.0 {
+        return 72.0;
+    }
+    let max_for_value = (avail_w - 64.0).max(avail_w * 0.45);
+    (avail_w * DIVIDER).clamp(72.0, 170.0).min(max_for_value).round()
+}
+#[allow(dead_code)]
 pub const TEXT: Color32 = Color32::from_rgb(188, 190, 200);
+#[allow(dead_code)]
 pub const READ_ONLY: Color32 = Color32::from_rgb(108, 113, 128);
+#[allow(dead_code)]
 pub const BAND: Color32 = Color32::from_rgb(32, 34, 39);
-const BOX_OFF: Color32 = Color32::from_rgb(40, 41, 49);
 const MIXED_LABEL: &str = "<mixed>";
-const MIXED_COLOR: Color32 = Color32::from_rgb(130, 134, 150);
+
+fn current_pal() -> crate::studio_ui::theme::ThemePalette {
+    crate::studio_ui::theme::current()
+}
 pub(crate) const FONT: f32 = 12.5;
 
 #[derive(Default)]
@@ -646,12 +661,19 @@ impl Editor {
         // Studio: the filter field always, its shortcut in the hint; the
         // selection's class and name are in the panel's title.
         ui.horizontal(|ui| {
-            let clear_w = if self.props.filter.is_empty() { 0.0 } else { 24.0 };
+            let clear_w = if self.props.filter.is_empty() { 0.0 } else { 28.0 };
+            let avail = ui.available_width();
+            let filter_w = (avail - clear_w - 2.0).clamp(48.0, avail.max(48.0));
+            let hint = if avail < 210.0 {
+                "Filter Properties".to_string()
+            } else {
+                format!("Filter Properties ({})", crate::studio_ui::shortcut_label("Ctrl+Shift+P"))
+            };
             ui.add(
                 egui::TextEdit::singleline(&mut self.props.filter)
                     .id(egui::Id::new(PROPS_FILTER_ID))
-                    .hint_text(format!("Filter Properties ({})", crate::studio_ui::shortcut_label("Ctrl+Shift+P")))
-                    .desired_width((ui.available_width() - clear_w).max(60.0)),
+                    .hint_text(hint)
+                    .desired_width(filter_w),
             );
             if !self.props.filter.is_empty() && ui.small_button("×").on_hover_text("Clear filter").clicked() {
                 self.props.filter.clear();
@@ -883,21 +905,23 @@ impl Editor {
     /// its click through the returned flag's second meaning via `plus_hit`.
     fn band(&mut self, p: &mut Painter, name: &str, folded: bool, plus_hit: Option<&mut bool>) -> bool {
         let (r, resp) = p.row(name, CAT_H);
+        let pal = current_pal();
         let painter = p.ui.painter();
-        painter.rect_filled(r, 0.0, BAND);
+        painter.rect_filled(r, 0.0, pal.panel_alt);
+        painter.line_segment([Pos2::new(r.min.x, r.max.y - 0.5), Pos2::new(r.max.x, r.max.y - 0.5)], Stroke::new(1.0, pal.border));
         let tri = Rect::from_center_size(Pos2::new(r.min.x + 10.0, r.center().y), Vec2::splat(12.0));
-        rustudio_engine::ti::paint(painter, tri, if folded { "caret-right-filled" } else { "caret-down-filled" }, TEXT);
+        rustudio_engine::ti::paint(painter, tri, if folded { "caret-right-filled" } else { "caret-down-filled" }, current_pal().text);
         painter.text(
             Pos2::new(r.min.x + INDENT, r.center().y),
             egui::Align2::LEFT_CENTER,
             name,
             FontId::new(FONT, egui::FontFamily::Name("bold".into())),
-            TEXT,
+            current_pal().text,
         );
         let mut clicked = resp.clicked();
         if let Some(hit) = plus_hit {
             let pr = Rect::from_center_size(Pos2::new(r.max.x - 14.0, r.center().y), Vec2::splat(14.0));
-            rustudio_engine::ti::paint(p.ui.painter(), pr, "plus", TEXT);
+            rustudio_engine::ti::paint(p.ui.painter(), pr, "plus", current_pal().text);
             if clicked && resp.interact_pointer_pos().is_some_and(|q| pr.expand(3.0).contains(q)) {
                 *hit = true;
                 clicked = false;
@@ -910,20 +934,23 @@ impl Editor {
     /// The two-column cell frame of a row: (row rect, name right edge, value rect).
     fn cells(p: &mut Painter, key: &str) -> (Rect, Rect, egui::Response) {
         let (r, resp) = p.row(key, ROW_H + 1.0);
+        let pal = current_pal();
         let painter = p.ui.painter();
-        painter.line_segment([Pos2::new(r.min.x, r.max.y - 0.5), Pos2::new(r.max.x, r.max.y - 0.5)], Stroke::new(1.0, BAND));
-        let div = r.min.x + (r.width() * DIVIDER).round();
-        painter.line_segment([Pos2::new(div, r.min.y), Pos2::new(div, r.max.y)], Stroke::new(1.0, BAND));
-        let value = Rect::from_min_max(Pos2::new(div + 5.0, r.min.y), Pos2::new(r.max.x - 4.0, r.max.y - 1.0));
+        painter.line_segment([Pos2::new(r.min.x, r.max.y - 0.5), Pos2::new(r.max.x, r.max.y - 0.5)], Stroke::new(1.0, pal.border_subtle));
+        let div = r.min.x + label_col_width(r.width());
+        painter.line_segment([Pos2::new(div, r.min.y), Pos2::new(div, r.max.y)], Stroke::new(1.0, pal.border_subtle));
+        let val_min_x = (div + 5.0).min(r.max.x - 4.0);
+        let value = Rect::from_min_max(Pos2::new(val_min_x, r.min.y), Pos2::new(r.max.x - 4.0, r.max.y - 1.0));
         (r, value, resp)
     }
 
     fn name_text(p: &mut Painter, r: Rect, depth: f32, name: &str, color: Color32, arrow: Option<bool>) {
         // Clipped at the divider, as Studio's name column is.
-        let div = r.min.x + (r.width() * DIVIDER).round();
-        let clip = if depth < 0.0 { r } else { Rect::from_min_max(r.min, Pos2::new(div - 2.0, r.max.y)) };
+        let div = r.min.x + label_col_width(r.width());
+        let clip = if depth < 0.0 { r } else { Rect::from_min_max(r.min, Pos2::new((div - 2.0).max(r.min.x), r.max.y)) };
         let painter = p.ui.painter_at(clip);
-        let x = r.min.x + INDENT + depth * 18.0;
+        let base_indent = if r.width() < 200.0 { 18.0 } else { INDENT };
+        let x = r.min.x + base_indent + depth * 14.0;
         if let Some(open) = arrow {
             let tri = Rect::from_center_size(Pos2::new(x - 15.0, r.center().y), Vec2::splat(11.0));
             rustudio_engine::ti::paint(&painter, tri, if open { "caret-down-filled" } else { "caret-right-filled" }, color);
@@ -944,7 +971,7 @@ impl Editor {
     /// second click picks the number under the pointer, a third the whole
     /// text, and dragging after a double-click extends word by word.
     fn text_cell(&mut self, p: &mut Painter, key: &str, v: Rect, shown: &str, ro: bool, clicked: bool) -> Option<String> {
-        self.text_cell_ex(p, key, v, shown, shown, if ro { READ_ONLY } else { TEXT }, ro, clicked)
+        self.text_cell_ex(p, key, v, shown, shown, if ro { current_pal().text_dim } else { current_pal().text }, ro, clicked)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1188,7 +1215,7 @@ impl Editor {
         let ro = ro_api
             || matches!(name, "ClassName" | "UniqueId" | "IsInSandbox")
             || (name == "Parent" && any_parent_is_root);
-        let color = if ro { READ_ONLY } else { TEXT };
+        let color = if ro { current_pal().text_dim } else { current_pal().text };
         let custom_set = name == "CustomPhysicalProperties" && matches!(value, Some(Variant::Bool(true)));
         let current_pp_row = name == "CurrentPhysicalProperties" && doc::is_a(class, "BasePart");
         let foldable = matches!(
@@ -1212,17 +1239,17 @@ impl Editor {
         let open = self.props.open_rows.contains(name);
         let (r, v, resp) = Self::cells(p, name);
         self.props.row_rects.insert(name.to_string(), r);
-        if self.props.active_row.as_deref() == Some(name) {
-            // Studio's selected row: the name cell in the selection blue.
-            let div = r.min.x + (r.width() * DIVIDER).round();
-            p.ui.painter().rect_filled(Rect::from_min_max(r.min, Pos2::new(div, r.max.y - 1.0)), 0.0, Color32::from_rgb(19, 35, 93));
+        let is_active_row = self.props.active_row.as_deref() == Some(name);
+        if is_active_row {
+            let div = r.min.x + label_col_width(r.width());
+            p.ui.painter().rect_filled(Rect::from_min_max(r.min, Pos2::new(div, r.max.y - 1.0)), 0.0, current_pal().selection);
         }
         let arrow = if audio_content_row {
             Some(!audio_folded)
         } else {
             foldable.then_some(open)
         };
-        Self::name_text(p, r, 0.0, name, color, arrow);
+        Self::name_text(p, r, 0.0, name, if is_active_row { current_pal().selection_text } else { color }, arrow);
         self.props.drawn.push(name.to_string());
         let on_name = resp.interact_pointer_pos().is_some_and(|q| q.x < v.min.x);
         if resp.clicked() && on_name {
@@ -1244,7 +1271,7 @@ impl Editor {
                     egui::Align2::LEFT_CENTER,
                     MIXED_LABEL,
                     FontId::proportional(FONT),
-                    MIXED_COLOR,
+                    current_pal().text_muted,
                 );
             }
             return;
@@ -1253,15 +1280,17 @@ impl Editor {
             Variant::Bool(b) => {
                 let br = Rect::from_min_size(Pos2::new(v.min.x + 2.0, v.center().y - 7.0), Vec2::splat(14.0));
                 let painter = p.ui.painter();
+                let pal = current_pal();
                 if mixed {
-                    painter.rect_filled(br, 2.0, if ro { READ_ONLY } else { Color32::from_rgb(170, 172, 182) });
+                    painter.rect_filled(br, 3.0, if ro { pal.text_dim } else { pal.accent_soft });
                     let bar = Rect::from_center_size(br.center(), Vec2::new(8.0, 2.0));
-                    painter.rect_filled(bar, 0.5, Color32::from_rgb(25, 26, 31));
+                    painter.rect_filled(bar, 0.5, pal.text_on_accent);
                 } else if *b {
-                    painter.rect_filled(br, 2.0, if ro { READ_ONLY } else { Color32::from_rgb(230, 231, 233) });
-                    rustudio_engine::ti::paint(painter, br.shrink(1.0), "check", Color32::from_rgb(25, 26, 31));
+                    painter.rect_filled(br, 3.0, if ro { pal.text_dim } else { pal.accent });
+                    rustudio_engine::ti::paint(painter, br.shrink(1.0), "check", pal.text_on_accent);
                 } else {
-                    painter.rect_filled(br, 2.0, BOX_OFF);
+                    painter.rect_filled(br, 3.0, pal.checkbox_bg);
+                    painter.rect_stroke(br, 3.0, Stroke::new(1.0, pal.border_strong), egui::StrokeKind::Inside);
                 }
                 if clicked_value && !ro {
                     edits.push(Edit::Prop(name.to_string(), Variant::Bool(if mixed { true } else { !b })));
@@ -1278,8 +1307,8 @@ impl Editor {
                     for (fname, fval) in fields {
                         let key = format!("{name}.{fname}");
                         let (sr, sv, _) = Self::cells(p, &key);
-                        Self::name_text(p, sr, 1.0, fname, READ_ONLY, None);
-                        Self::value_label(p, sv, &fmt_num(fval as f64), READ_ONLY);
+                        Self::name_text(p, sr, 1.0, fname, current_pal().text_dim, None);
+                        Self::value_label(p, sv, &fmt_num(fval as f64), current_pal().text_dim);
                     }
                 }
                 if custom_set && open {
@@ -1330,9 +1359,9 @@ impl Editor {
                     _ => unreachable!(),
                 };
                 let sw = Rect::from_min_size(Pos2::new(v.min.x + 2.0, v.center().y - 6.0), Vec2::splat(12.0));
-                let sw_fill = if mixed { BOX_OFF } else { Color32::from_rgb(rgb[0], rgb[1], rgb[2]) };
+                let sw_fill = if mixed { current_pal().input_bg } else { Color32::from_rgb(rgb[0], rgb[1], rgb[2]) };
                 p.ui.painter().rect_filled(sw, 1.0, sw_fill);
-                p.ui.painter().rect_stroke(sw, 1.0, Stroke::new(1.0, BAND), egui::StrokeKind::Inside);
+                p.ui.painter().rect_stroke(sw, 1.0, Stroke::new(1.0, current_pal().border), egui::StrokeKind::Inside);
                 let text = if mixed {
                     MIXED_LABEL.to_string()
                 } else {
@@ -1348,7 +1377,7 @@ impl Editor {
                         }
                     }
                 };
-                let label_color = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { color };
+                let label_color = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { color };
                 let tv = Rect::from_min_max(Pos2::new(sw.max.x + 6.0, v.min.y), v.max);
                 self.ui_rects.insert(if matches!(value, Variant::BrickColor(_)) { "props.brickcolor" } else { "props.color" }, v);
                 if ro {
@@ -1405,14 +1434,14 @@ impl Editor {
                 );
                 let dots = Rect::from_min_max(Pos2::new(v.max.x - dots_w, v.min.y), v.max);
                 if mixed {
-                    p.ui.painter().rect_filled(bar, 1.0, BOX_OFF);
-                    p.ui.painter().text(bar.center(), egui::Align2::CENTER_CENTER, MIXED_LABEL, FontId::proportional(11.0), MIXED_COLOR);
+                    p.ui.painter().rect_filled(bar, 1.0, current_pal().input_bg);
+                    p.ui.painter().text(bar.center(), egui::Align2::CENTER_CENTER, MIXED_LABEL, FontId::proportional(11.0), current_pal().text_muted);
                 } else {
                     crate::sequence_editors::paint_color_gradient(p.ui.painter(), bar, &cs.keypoints);
                 }
-                p.ui.painter().rect_stroke(bar, 1.0, Stroke::new(1.0, BAND), egui::StrokeKind::Inside);
+                p.ui.painter().rect_stroke(bar, 1.0, Stroke::new(1.0, current_pal().border), egui::StrokeKind::Inside);
                 if !ro {
-                    rustudio_engine::ti::paint(p.ui.painter(), Rect::from_center_size(dots.center(), Vec2::splat(13.0)), "dots", TEXT);
+                    rustudio_engine::ti::paint(p.ui.painter(), Rect::from_center_size(dots.center(), Vec2::splat(13.0)), "dots", current_pal().text);
                     if clicked_value {
                         self.open_color_seq_dialog(name, None, cs.clone());
                     }
@@ -1432,11 +1461,11 @@ impl Editor {
                     crate::sequence_editors::paint_number_sparkline(p.ui.painter(), spark, &ns.keypoints, spec);
                 }
                 let shown = if mixed { MIXED_LABEL.to_string() } else { value_text(&self.game.doc, &value) };
-                let label_color = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { color };
+                let label_color = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { color };
                 if ro {
                     Self::value_label(p, tv, &shown, label_color);
                 } else {
-                    rustudio_engine::ti::paint(p.ui.painter(), Rect::from_center_size(dots.center(), Vec2::splat(13.0)), "dots", TEXT);
+                    rustudio_engine::ti::paint(p.ui.painter(), Rect::from_center_size(dots.center(), Vec2::splat(13.0)), "dots", current_pal().text);
                     let open_modal = cfg!(target_os = "android")
                         || rustudio_core::rustudio_settings::mobile_floating_windows()
                         || resp.interact_pointer_pos().is_some_and(|q| q.x < tv.min.x || q.x >= dots.min.x);
@@ -1489,7 +1518,7 @@ impl Editor {
                 } else {
                     items.iter().find(|(_, n)| *n == cur).map(|(k, _)| k.clone()).unwrap_or_else(|| cur.to_string())
                 };
-                Self::value_label(p, v, &cur_name, if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { color });
+                Self::value_label(p, v, &cur_name, if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { color });
                 if !ro {
                     let id = egui::Id::new(("enum_popup", name));
                     if clicked_value {
@@ -1526,10 +1555,10 @@ impl Editor {
                                         let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ITEM_H), Sense::click());
                                         let sel_item = !mixed && *n == cur;
                                         if sel_item || resp.hovered() {
-                                            let bg = if sel_item { Color32::from_rgb(19, 35, 93) } else { Color32::from_rgb(45, 48, 58) };
+                                            let bg = if sel_item { current_pal().selection } else { current_pal().hover };
                                             ui.painter().rect_filled(r, 0.0, bg);
                                         }
-                                        ui.painter().text(Pos2::new(r.min.x + 6.0, r.center().y), egui::Align2::LEFT_CENTER, k, FontId::proportional(FONT), TEXT);
+                                        ui.painter().text(Pos2::new(r.min.x + 6.0, r.center().y), egui::Align2::LEFT_CENTER, k, FontId::proportional(FONT), current_pal().text);
                                         if sel_item && just_opened {
                                             resp.scroll_to_me(Some(egui::Align::Center));
                                         }
@@ -1548,7 +1577,7 @@ impl Editor {
                 let g = rustudio_core::math::v3(*v3);
                 let shown = if mixed { MIXED_LABEL.to_string() } else { fmt_v3(g) };
                 let init = if mixed { "" } else { shown.as_str() };
-                let col = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { TEXT };
+                let col = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { current_pal().text };
                 if let Some(t) = self.text_cell_ex(p, name, v, &shown, init, col, ro, clicked_value) {
                     if let Some(n) = parse_v3(&t) {
                         edits.push(Edit::Prop(name.to_string(), Variant::Vector3(rustudio_core::math::rv3(n))));
@@ -1571,7 +1600,7 @@ impl Editor {
                             });
                         let ax_shown = if axis_mixed { MIXED_LABEL.to_string() } else { fmt_num(g[i] as f64) };
                         let ax_init = if axis_mixed { "" } else { ax_shown.as_str() };
-                        let ax_col = if ro { READ_ONLY } else if axis_mixed { MIXED_COLOR } else { TEXT };
+                        let ax_col = if ro { current_pal().text_dim } else if axis_mixed { current_pal().text_muted } else { current_pal().text };
                         let on_val = resp.clicked() && resp.interact_pointer_pos().is_some_and(|q| q.x >= vv.min.x);
                         if let Some(t) = self.text_cell_ex(p, &key, vv, &ax_shown, ax_init, ax_col, ro, on_val) {
                             if let Ok(x) = t.trim().parse::<f32>() {
@@ -1591,7 +1620,7 @@ impl Editor {
                 let g = [v2.x, v2.y];
                 let shown = if mixed { MIXED_LABEL.to_string() } else { value_text(&self.game.doc, &value) };
                 let init = if mixed { "" } else { shown.as_str() };
-                let col = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { TEXT };
+                let col = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { current_pal().text };
                 if let Some(t) = self.text_cell_ex(p, name, v, &shown, init, col, ro, clicked_value) {
                     if let Some(nv) = parse_like(&value, &t) {
                         edits.push(Edit::Prop(name.to_string(), nv));
@@ -1617,7 +1646,7 @@ impl Editor {
                             });
                         let ax_shown = if axis_mixed { MIXED_LABEL.to_string() } else { fmt_num(g[i] as f64) };
                         let ax_init = if axis_mixed { "" } else { ax_shown.as_str() };
-                        let ax_col = if ro { READ_ONLY } else if axis_mixed { MIXED_COLOR } else { TEXT };
+                        let ax_col = if ro { current_pal().text_dim } else if axis_mixed { current_pal().text_muted } else { current_pal().text };
                         let on_val = resp.clicked() && resp.interact_pointer_pos().is_some_and(|q| q.x >= vv.min.x);
                         if let Some(t) = self.text_cell_ex(p, &key, vv, &ax_shown, ax_init, ax_col, ro, on_val) {
                             if let Ok(x) = t.trim().parse::<f32>() {
@@ -1639,7 +1668,7 @@ impl Editor {
             Variant::UDim2(u2) => {
                 let shown = if mixed { MIXED_LABEL.to_string() } else { value_text(&self.game.doc, &value) };
                 let init = if mixed { "" } else { shown.as_str() };
-                let col = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { TEXT };
+                let col = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { current_pal().text };
                 if let Some(t) = self.text_cell_ex(p, name, v, &shown, init, col, ro, clicked_value) {
                     if let Some(nu) = parse_udim2(&t) {
                         edits.push(Edit::Prop(name.to_string(), Variant::UDim2(nu)));
@@ -1697,7 +1726,7 @@ impl Editor {
             Variant::UDim(u) => {
                 let shown = if mixed { MIXED_LABEL.to_string() } else { value_text(&self.game.doc, &value) };
                 let init = if mixed { "" } else { shown.as_str() };
-                let col = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { TEXT };
+                let col = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { current_pal().text };
                 if let Some(t) = self.text_cell_ex(p, name, v, &shown, init, col, ro, clicked_value) {
                     if let Some(nu) = parse_udim(&t) {
                         edits.push(Edit::Prop(name.to_string(), Variant::UDim(nu)));
@@ -1737,7 +1766,7 @@ impl Editor {
                         .map(|(_, lbl)| (*lbl).to_string())
                         .unwrap_or_else(|| if cur_id.is_empty() { font.family.clone() } else { cur_id.to_string() })
                 };
-                Self::value_label(p, v, &cur_label, if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { color });
+                Self::value_label(p, v, &cur_label, if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { color });
                 if !ro {
                     let id = egui::Id::new(("font_family_popup", name));
                     if clicked_value {
@@ -1764,10 +1793,10 @@ impl Editor {
                                         let (ir, iresp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ITEM_H), Sense::click());
                                         let is_cur = !mixed && *fid == cur_id;
                                         if is_cur || iresp.hovered() {
-                                            let bg = if is_cur { Color32::from_rgb(19, 35, 93) } else { Color32::from_rgb(45, 48, 58) };
+                                            let bg = if is_cur { current_pal().selection } else { current_pal().hover };
                                             ui.painter().rect_filled(ir, 0.0, bg);
                                         }
-                                        ui.painter().text(Pos2::new(ir.min.x + 6.0, ir.center().y), egui::Align2::LEFT_CENTER, *flabel, FontId::proportional(FONT), TEXT);
+                                        ui.painter().text(Pos2::new(ir.min.x + 6.0, ir.center().y), egui::Align2::LEFT_CENTER, *flabel, FontId::proportional(FONT), current_pal().text);
                                         if iresp.clicked() {
                                             picked_fam = Some(*fid);
                                         }
@@ -1808,10 +1837,10 @@ impl Editor {
                                     let (ir, iresp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 19.0), Sense::click());
                                     let is_cur = *fw == font.weight;
                                     if is_cur || iresp.hovered() {
-                                        let bg = if is_cur { Color32::from_rgb(19, 35, 93) } else { Color32::from_rgb(45, 48, 58) };
+                                        let bg = if is_cur { current_pal().selection } else { current_pal().hover };
                                         ui.painter().rect_filled(ir, 0.0, bg);
                                     }
-                                    ui.painter().text(Pos2::new(ir.min.x + 6.0, ir.center().y), egui::Align2::LEFT_CENTER, *wlabel, FontId::proportional(FONT), TEXT);
+                                    ui.painter().text(Pos2::new(ir.min.x + 6.0, ir.center().y), egui::Align2::LEFT_CENTER, *wlabel, FontId::proportional(FONT), current_pal().text);
                                     if iresp.clicked() {
                                         picked_w = Some(*fw);
                                     }
@@ -1850,10 +1879,10 @@ impl Editor {
                                     let (ir, iresp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 19.0), Sense::click());
                                     let is_cur = *fs == font.style;
                                     if is_cur || iresp.hovered() {
-                                        let bg = if is_cur { Color32::from_rgb(19, 35, 93) } else { Color32::from_rgb(45, 48, 58) };
+                                        let bg = if is_cur { current_pal().selection } else { current_pal().hover };
                                         ui.painter().rect_filled(ir, 0.0, bg);
                                     }
-                                    ui.painter().text(Pos2::new(ir.min.x + 6.0, ir.center().y), egui::Align2::LEFT_CENTER, *slabel, FontId::proportional(FONT), TEXT);
+                                    ui.painter().text(Pos2::new(ir.min.x + 6.0, ir.center().y), egui::Align2::LEFT_CENTER, *slabel, FontId::proportional(FONT), current_pal().text);
                                     if iresp.clicked() {
                                         picked_s = Some(*fs);
                                     }
@@ -1879,7 +1908,7 @@ impl Editor {
                         .map(|i| i.name.clone())
                         .unwrap_or_default()
                 };
-                let col = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { TEXT };
+                let col = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { current_pal().text };
                 Self::value_label(p, v, &shown, col);
                 if clicked_value && !ro {
                     let expected_class = rustudio_core::api::get()
@@ -1903,7 +1932,7 @@ impl Editor {
                 } else {
                     fmt_v3(cur_xf.pos)
                 };
-                let col = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { TEXT };
+                let col = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { current_pal().text };
                 Self::value_label(p, v, &shown, col);
                 if open {
                     let cur_ori = cur_xf.orientation_deg();
@@ -1931,7 +1960,7 @@ impl Editor {
                             });
                         let pshown = if part_mixed { MIXED_LABEL.to_string() } else { fmt_v3(vec_val) };
                         let pinit = if part_mixed { "" } else { pshown.as_str() };
-                        let pcol = if ro { READ_ONLY } else if part_mixed { MIXED_COLOR } else { color };
+                        let pcol = if ro { current_pal().text_dim } else if part_mixed { current_pal().text_muted } else { color };
                         if let Some(t) = self.text_cell_ex(p, &ckey, cv, &pshown, pinit, pcol, ro, cresp.clicked() && !c_on_name) {
                             if let Some(nv) = parse_v3(&t) {
                                 edits.push(Edit::CFramePart(name.to_string(), is_ori, nv));
@@ -1952,7 +1981,7 @@ impl Editor {
                                     });
                                 let ashown = if ax_mixed { MIXED_LABEL.to_string() } else { fmt_num(vec_val[ax_idx] as f64) };
                                 let ainit = if ax_mixed { "" } else { ashown.as_str() };
-                                let acol = if ro { READ_ONLY } else if ax_mixed { MIXED_COLOR } else { color };
+                                let acol = if ro { current_pal().text_dim } else if ax_mixed { current_pal().text_muted } else { color };
                                 let a_on_val = aresp.clicked() && aresp.interact_pointer_pos().is_some_and(|q| q.x >= av.min.x);
                                 if let Some(t) = self.text_cell_ex(p, &akey, av, &ashown, ainit, acol, ro, a_on_val) {
                                     if let Ok(x) = t.trim().parse::<f32>() {
@@ -1967,7 +1996,7 @@ impl Editor {
             Variant::NumberRange(nr) => {
                 let shown = if mixed { MIXED_LABEL.to_string() } else { value_text(&self.game.doc, &value) };
                 let init = if mixed { "" } else { shown.as_str() };
-                let col = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { TEXT };
+                let col = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { current_pal().text };
                 if let Some(t) = self.text_cell_ex(p, name, v, &shown, init, col, ro, clicked_value) {
                     if let Some(nv) = parse_like(&value, &t) {
                         edits.push(Edit::Prop(name.to_string(), nv));
@@ -1996,7 +2025,7 @@ impl Editor {
             Variant::Rect(rc) => {
                 let shown = if mixed { MIXED_LABEL.to_string() } else { value_text(&self.game.doc, &value) };
                 let init = if mixed { "" } else { shown.as_str() };
-                let col = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { TEXT };
+                let col = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { current_pal().text };
                 if let Some(t) = self.text_cell_ex(p, name, v, &shown, init, col, ro, clicked_value) {
                     if let Some(nv) = parse_like(&value, &t) {
                         edits.push(Edit::Prop(name.to_string(), nv));
@@ -2045,7 +2074,7 @@ impl Editor {
             Variant::Vector2int16(v2) => {
                 let shown = if mixed { MIXED_LABEL.to_string() } else { value_text(&self.game.doc, &value) };
                 let init = if mixed { "" } else { shown.as_str() };
-                let col = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { TEXT };
+                let col = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { current_pal().text };
                 if let Some(t) = self.text_cell_ex(p, name, v, &shown, init, col, ro, clicked_value) {
                     if let Some(nv) = parse_like(&value, &t) {
                         edits.push(Edit::Prop(name.to_string(), nv));
@@ -2071,7 +2100,7 @@ impl Editor {
             Variant::Vector3int16(v3) => {
                 let shown = if mixed { MIXED_LABEL.to_string() } else { value_text(&self.game.doc, &value) };
                 let init = if mixed { "" } else { shown.as_str() };
-                let col = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { TEXT };
+                let col = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { current_pal().text };
                 if let Some(t) = self.text_cell_ex(p, name, v, &shown, init, col, ro, clicked_value) {
                     if let Some(nv) = parse_like(&value, &t) {
                         edits.push(Edit::Prop(name.to_string(), nv));
@@ -2096,7 +2125,7 @@ impl Editor {
             }
             Variant::Faces(faces) => {
                 let shown = if mixed { MIXED_LABEL.to_string() } else { fmt_faces(*faces) };
-                Self::value_label(p, v, &shown, if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { color });
+                Self::value_label(p, v, &shown, if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { color });
                 if open {
                     for (fname, bit) in [
                         ("Right", Faces::RIGHT),
@@ -2112,11 +2141,13 @@ impl Editor {
                         let checked = faces.contains(bit);
                         let br = Rect::from_min_size(Pos2::new(fv.min.x + 2.0, fv.center().y - 7.0), Vec2::splat(14.0));
                         let painter = p.ui.painter();
+                        let pal = current_pal();
                         if checked {
-                            painter.rect_filled(br, 2.0, if ro { READ_ONLY } else { Color32::from_rgb(230, 231, 233) });
-                            rustudio_engine::ti::paint(painter, br.shrink(1.0), "check", Color32::from_rgb(25, 26, 31));
+                            painter.rect_filled(br, 3.0, if ro { pal.text_dim } else { pal.accent });
+                            rustudio_engine::ti::paint(painter, br.shrink(1.0), "check", pal.text_on_accent);
                         } else {
-                            painter.rect_filled(br, 2.0, BOX_OFF);
+                            painter.rect_filled(br, 3.0, pal.checkbox_bg);
+                            painter.rect_stroke(br, 3.0, Stroke::new(1.0, pal.border_strong), egui::StrokeKind::Inside);
                         }
                         let on_val = fresp.clicked() && fresp.interact_pointer_pos().is_some_and(|q| q.x >= fv.min.x);
                         if on_val && !ro {
@@ -2128,7 +2159,7 @@ impl Editor {
             }
             Variant::Axes(axes) => {
                 let shown = if mixed { MIXED_LABEL.to_string() } else { fmt_axes(*axes) };
-                Self::value_label(p, v, &shown, if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { color });
+                Self::value_label(p, v, &shown, if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { color });
                 if open {
                     for (aname, bit) in [("X", Axes::X), ("Y", Axes::Y), ("Z", Axes::Z)] {
                         let akey = format!("{name}.{aname}");
@@ -2137,11 +2168,13 @@ impl Editor {
                         let checked = axes.contains(bit);
                         let br = Rect::from_min_size(Pos2::new(av.min.x + 2.0, av.center().y - 7.0), Vec2::splat(14.0));
                         let painter = p.ui.painter();
+                        let pal = current_pal();
                         if checked {
-                            painter.rect_filled(br, 2.0, if ro { READ_ONLY } else { Color32::from_rgb(230, 231, 233) });
-                            rustudio_engine::ti::paint(painter, br.shrink(1.0), "check", Color32::from_rgb(25, 26, 31));
+                            painter.rect_filled(br, 3.0, if ro { pal.text_dim } else { pal.accent });
+                            rustudio_engine::ti::paint(painter, br.shrink(1.0), "check", pal.text_on_accent);
                         } else {
-                            painter.rect_filled(br, 2.0, BOX_OFF);
+                            painter.rect_filled(br, 3.0, pal.checkbox_bg);
+                            painter.rect_stroke(br, 3.0, Stroke::new(1.0, pal.border_strong), egui::StrokeKind::Inside);
                         }
                         let on_val = aresp.clicked() && aresp.interact_pointer_pos().is_some_and(|q| q.x >= av.min.x);
                         if on_val && !ro {
@@ -2164,7 +2197,7 @@ impl Editor {
                     _ => String::new(),
                 };
                 let shown = if mixed { MIXED_LABEL.to_string() } else { cur_uri.clone() };
-                let col = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { TEXT };
+                let col = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { current_pal().text };
                 if ro {
                     Self::value_label(p, v, &shown, col);
                 } else {
@@ -2183,17 +2216,18 @@ impl Editor {
                         p.ui.id().with(("asset_picker_btn", name)),
                         Sense::click(),
                     );
+                    let pal = current_pal();
                     let btn_bg = if btn_resp.hovered() {
-                        Color32::from_rgb(66, 70, 84)
+                        pal.card_hover
                     } else {
-                        Color32::from_rgb(48, 51, 61)
+                        pal.card
                     };
                     let painter = p.ui.painter();
-                    painter.rect_filled(btn_rect, 2.0, btn_bg);
+                    painter.rect_filled(btn_rect, 3.0, btn_bg);
                     painter.rect_stroke(
                         btn_rect,
-                        2.0,
-                        Stroke::new(1.0, Color32::from_rgb(76, 80, 94)),
+                        3.0,
+                        Stroke::new(1.0, pal.border),
                         egui::StrokeKind::Inside,
                     );
                     painter.text(
@@ -2201,7 +2235,7 @@ impl Editor {
                         egui::Align2::CENTER_CENTER,
                         "...",
                         FontId::proportional(FONT),
-                        TEXT,
+                        current_pal().text,
                     );
                     if clicked_value || btn_resp.clicked() {
                         self.props.active_row = Some(name.to_string());
@@ -2224,7 +2258,7 @@ impl Editor {
                 } else {
                     shown.as_str()
                 };
-                let col = if ro { READ_ONLY } else if mixed { MIXED_COLOR } else { TEXT };
+                let col = if ro { current_pal().text_dim } else if mixed { current_pal().text_muted } else { current_pal().text };
                 let editable = !ro
                     && matches!(
                         other,
@@ -2264,7 +2298,7 @@ impl Editor {
     fn audio_preview_row(&mut self, p: &mut Painter, r: Ref) {
         let (row_rect, v, _) = Self::cells(p, "AudioContent.Preview");
         self.props.row_rects.insert("Preview".to_string(), row_rect);
-        Self::name_text(p, row_rect, 1.0, "Preview", TEXT, None);
+        Self::name_text(p, row_rect, 1.0, "Preview", current_pal().text, None);
         self.props.drawn.push("Preview".to_string());
 
         let edit = self.game.play.is_none();
@@ -2280,13 +2314,13 @@ impl Editor {
             if edit { Sense::click() } else { Sense::hover() },
         );
         let painter = p.ui.painter().clone();
+        let pal = current_pal();
         if edit && btn_resp.hovered() {
-            painter.rect_filled(btn, 2.0, Color32::from_rgb(45, 48, 58));
+            painter.rect_filled(btn, 3.0, pal.hover);
         }
         if playing {
-            // Studio 0.748 Pause icon: two yellow vertical bars with dark outline.
-            let yellow = Color32::from_rgb(235, 200, 60);
-            let edge = Stroke::new(1.0, Color32::from_rgb(32, 34, 39));
+            let yellow = pal.warning;
+            let edge = Stroke::new(1.0, pal.border);
             let c = btn.center();
             let left_bar = Rect::from_min_size(Pos2::new(c.x - 4.5, c.y - 5.0), Vec2::new(3.5, 10.0));
             let right_bar = Rect::from_min_size(Pos2::new(c.x + 1.0, c.y - 5.0), Vec2::new(3.5, 10.0));
@@ -2295,11 +2329,10 @@ impl Editor {
                 painter.rect_stroke(bar, 0.5, edge, egui::StrokeKind::Outside);
             }
         } else {
-            // Studio 0.748 Play icon: green right-pointing triangle.
             let green = if edit && len > 0.0 {
-                Color32::from_rgb(56, 198, 92)
+                pal.success
             } else {
-                Color32::from_rgb(65, 118, 78)
+                pal.text_dim
             };
             let c = btn.center();
             painter.add(egui::Shape::convex_polygon(
@@ -2309,7 +2342,7 @@ impl Editor {
                     Pos2::new(c.x - 4.0, c.y + 5.0),
                 ],
                 green,
-                Stroke::new(1.0, Color32::from_rgb(32, 34, 39)),
+                Stroke::new(1.0, pal.border),
             ));
         }
         if edit && btn_resp.clicked() {
@@ -2366,9 +2399,9 @@ impl Editor {
         let shown = cfg!(target_os = "android") || over || held || dragging || editing || self.props.active_row.as_deref() == Some(name);
         if !shown {
             if mixed {
-                Self::value_label(p, v, MIXED_LABEL, MIXED_COLOR);
+                Self::value_label(p, v, MIXED_LABEL, current_pal().text_muted);
             } else {
-                Self::value_label(p, v, &fmt_num(cur), TEXT);
+                Self::value_label(p, v, &fmt_num(cur), current_pal().text);
             }
             return;
         }
@@ -2379,18 +2412,18 @@ impl Editor {
         self.ui_rects.insert("props.slider", slider);
         self.ui_rects.insert("props.spin", spin);
         let painter = p.ui.painter().clone();
-        painter.rect_filled(cell, 0.0, ps::SPIN_BG);
+        painter.rect_filled(cell, 0.0, current_pal().input_bg);
         let arrows = Rect::from_min_max(Pos2::new(spin.max.x - 12.0, spin.min.y), spin.max);
         let up = Rect::from_min_max(arrows.min, Pos2::new(arrows.max.x, arrows.center().y));
         let down = Rect::from_min_max(Pos2::new(arrows.min.x, arrows.center().y), arrows.max);
-        rustudio_engine::ti::paint(&painter, Rect::from_center_size(up.center() + Vec2::new(0.0, 1.5), Vec2::splat(9.0)), "chevron-up", TEXT);
-        rustudio_engine::ti::paint(&painter, Rect::from_center_size(down.center() - Vec2::new(0.0, 1.5), Vec2::splat(9.0)), "chevron-down", TEXT);
+        rustudio_engine::ti::paint(&painter, Rect::from_center_size(up.center() + Vec2::new(0.0, 1.5), Vec2::splat(9.0)), "chevron-up", current_pal().text);
+        rustudio_engine::ti::paint(&painter, Rect::from_center_size(down.center() - Vec2::new(0.0, 1.5), Vec2::splat(9.0)), "chevron-down", current_pal().text);
         let text_rect = Rect::from_min_max(spin.min + Vec2::new(4.0, 0.0), Pos2::new(arrows.min.x - 2.0, spin.max.y));
         let on_text = resp.interact_pointer_pos().is_some_and(|q| text_rect.contains(q));
         let num_str = fmt_num(cur);
         let shown_txt = if mixed { MIXED_LABEL } else { num_str.as_str() };
         let init_txt = if mixed { "" } else { num_str.as_str() };
-        let txt_col = if mixed { MIXED_COLOR } else { TEXT };
+        let txt_col = if mixed { current_pal().text_muted } else { current_pal().text };
         if let Some(t) = self.text_cell_ex(p, name, text_rect, shown_txt, init_txt, txt_col, false, clicked_value && on_text) {
             if let Some(nv) = parse_like(value, &t) {
                 edits.push(Edit::Prop(name.to_string(), nv));
@@ -2843,7 +2876,7 @@ impl Editor {
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let (_, bresp) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
-                ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(110));
+                ui.painter().rect_filled(screen, 0.0, current_pal().overlay_scrim);
                 if bresp.clicked() {
                     close = true;
                 }
@@ -2859,16 +2892,17 @@ impl Editor {
             .fixed_pos(origin)
             .show(ctx, |ui| {
                 ui.ctx().move_to_top(ui.layer_id());
+                let pal = current_pal();
                 egui::Frame::new()
-                    .fill(Color32::from_rgb(28, 30, 36))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(60, 64, 76)))
-                    .corner_radius(6.0)
+                    .fill(pal.popup_bg)
+                    .stroke(Stroke::new(1.0, pal.border))
+                    .corner_radius(8.0)
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
                         ui.set_width(w - 20.0);
                         ui.set_height(h - 20.0);
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(format!("Select {}", picker.prop)).strong().color(TEXT));
+                            ui.label(egui::RichText::new(format!("Select {}", picker.prop)).strong().color(current_pal().text));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui.small_button("Close").clicked() {
                                     close = true;
@@ -2966,7 +3000,7 @@ impl Editor {
         }
         let (r, _, resp) = Self::cells(p, label);
         let folded = self.props.open_rows.contains(&format!("fold:{label}"));
-        Self::name_text(p, r, 0.0, label, TEXT, Some(!folded));
+        Self::name_text(p, r, 0.0, label, current_pal().text, Some(!folded));
         self.props.drawn.push(label.to_string());
         if resp.clicked() {
             let k = format!("fold:{label}");
@@ -2981,7 +3015,7 @@ impl Editor {
             let key = format!("{label}.{part}");
             let sub_open = self.props.open_rows.contains(&key);
             let (r, v, resp) = Self::cells(p, &key);
-            Self::name_text(p, r, 1.0, part, TEXT, Some(sub_open));
+            Self::name_text(p, r, 1.0, part, current_pal().text, Some(sub_open));
             let on_name = resp.interact_pointer_pos().is_some_and(|q| q.x < v.min.x);
             if resp.clicked() && on_name {
                 if !self.props.open_rows.remove(&key) {
@@ -2991,7 +3025,7 @@ impl Editor {
             let on_value = resp.interact_pointer_pos().is_some_and(|q| q.x >= v.min.x);
             let shown = if is_mixed { MIXED_LABEL.to_string() } else { fmt_v3(value) };
             let init = if is_mixed { "" } else { shown.as_str() };
-            let col = if is_mixed { MIXED_COLOR } else { TEXT };
+            let col = if is_mixed { current_pal().text_muted } else { current_pal().text };
             if let Some(t) = self.text_cell_ex(p, &key, v, &shown, init, col, false, resp.clicked() && on_value) {
                 if let Some(n) = parse_v3(&t) {
                     let (pos, ori) = if !is_ori { (Some(n), None) } else { (None, Some(n)) };
@@ -3002,7 +3036,7 @@ impl Editor {
                 for (ax_idx, ax_name) in ["X", "Y", "Z"].iter().enumerate() {
                     let akey = format!("{key}.{ax_name}");
                     let (ar, av, aresp) = Self::cells(p, &akey);
-                    Self::name_text(p, ar, 2.0, ax_name, TEXT, None);
+                    Self::name_text(p, ar, 2.0, ax_name, current_pal().text, None);
                     let ax_mixed = is_mixed
                         && sel[1..].iter().any(|&sr| {
                             let oxf = self.frame_value(sr, f).unwrap_or(Xform { pos: Vec3::ZERO, rot: glam::Mat3::IDENTITY });
@@ -3011,7 +3045,7 @@ impl Editor {
                         });
                     let ashown = if ax_mixed { MIXED_LABEL.to_string() } else { fmt_num(value[ax_idx] as f64) };
                     let ainit = if ax_mixed { "" } else { ashown.as_str() };
-                    let acol = if ax_mixed { MIXED_COLOR } else { TEXT };
+                    let acol = if ax_mixed { current_pal().text_muted } else { current_pal().text };
                     let a_on_val = aresp.clicked() && aresp.interact_pointer_pos().is_some_and(|q| q.x >= av.min.x);
                     if let Some(t) = self.text_cell_ex(p, &akey, av, &ashown, ainit, acol, false, a_on_val) {
                         if let Ok(x) = t.trim().parse::<f32>() {
@@ -3072,13 +3106,13 @@ impl Editor {
         }
         if tags.is_empty() && !self.props.editing.as_ref().is_some_and(|(k, _)| k == "tag:new") {
             let (r, _, _) = Self::cells(p, "tags:none");
-            Self::name_text(p, r, -0.5, "No Tags have been added yet", READ_ONLY.gamma_multiply(1.6), None);
+            Self::name_text(p, r, -0.5, "No Tags have been added yet", current_pal().text_dim.gamma_multiply(1.6), None);
         }
         for t in tags {
             let (r, v, resp) = Self::cells(p, &format!("tag:{t}"));
-            Self::name_text(p, r, 0.0, &t, TEXT, None);
+            Self::name_text(p, r, 0.0, &t, current_pal().text, None);
             let x = Rect::from_center_size(Pos2::new(v.max.x - 8.0, v.center().y), Vec2::splat(12.0));
-            rustudio_engine::ti::paint(p.ui.painter(), x, "x", TEXT);
+            rustudio_engine::ti::paint(p.ui.painter(), x, "x", current_pal().text);
             if resp.clicked() && resp.interact_pointer_pos().is_some_and(|q| x.expand(3.0).contains(q)) {
                 edits.push(Edit::RemoveTag(t));
             }
@@ -3141,7 +3175,7 @@ impl Editor {
         if let Some(mut adding) = self.props.adding_attr.take() {
             // Inline row 1: attribute name
             let (r, v, _) = Self::cells(p, "attr:add:name");
-            Self::name_text(p, r, 0.0, "Name", TEXT, None);
+            Self::name_text(p, r, 0.0, "Name", current_pal().text, None);
             let name_id = egui::Id::new("attr_add_name");
             let out = p
                 .ui
@@ -3168,7 +3202,7 @@ impl Editor {
             }
             // Inline row 2: type selector + Add / Cancel buttons
             let (r, v, _) = Self::cells(p, "attr:add:type");
-            Self::name_text(p, r, 0.0, "Type", TEXT, None);
+            Self::name_text(p, r, 0.0, "Type", current_pal().text, None);
             let btn_w = 34.0;
             let cancel_w = 18.0;
             let cancel_rect = Rect::from_min_max(
@@ -3183,9 +3217,9 @@ impl Editor {
 
             let type_resp = p.ui.interact(type_rect, egui::Id::new("attr_add_type_btn"), Sense::click());
             if type_resp.hovered() {
-                p.ui.painter().rect_filled(type_rect, 2.0, Color32::from_rgb(45, 48, 58));
+                p.ui.painter().rect_filled(type_rect, 2.0, current_pal().hover);
             }
-            Self::value_label(p, type_rect, adding.kind.label(), TEXT);
+            Self::value_label(p, type_rect, adding.kind.label(), current_pal().text);
             let popup_id = egui::Id::new("attr_add_type_popup");
             if type_resp.clicked() {
                 egui::Popup::open_id(p.ui.ctx(), popup_id);
@@ -3204,7 +3238,7 @@ impl Editor {
                         let (ir, iresp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 19.0), Sense::click());
                         let is_cur = k == adding.kind;
                         if is_cur || iresp.hovered() {
-                            let bg = if is_cur { Color32::from_rgb(19, 35, 93) } else { Color32::from_rgb(45, 48, 58) };
+                            let bg = if is_cur { current_pal().selection } else { current_pal().hover };
                             ui.painter().rect_filled(ir, 0.0, bg);
                         }
                         ui.painter().text(
@@ -3212,7 +3246,7 @@ impl Editor {
                             egui::Align2::LEFT_CENTER,
                             k.label(),
                             FontId::proportional(FONT),
-                            TEXT,
+                            current_pal().text,
                         );
                         if iresp.clicked() {
                             adding.kind = k;
@@ -3227,27 +3261,28 @@ impl Editor {
                 egui::Id::new("attr_add_confirm"),
                 if valid_name { Sense::click() } else { Sense::hover() },
             );
+            let pal = current_pal();
             let add_bg = if !valid_name {
-                BOX_OFF
+                pal.pill_bg
             } else if add_resp.hovered() {
-                Color32::from_rgb(35, 65, 160)
+                pal.accent_hover
             } else {
-                Color32::from_rgb(19, 35, 93)
+                pal.accent
             };
-            p.ui.painter().rect_filled(add_rect, 2.0, add_bg);
+            p.ui.painter().rect_filled(add_rect, 4.0, add_bg);
             p.ui.painter().text(
                 add_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "Add",
                 FontId::proportional(FONT - 1.0),
-                if valid_name { Color32::WHITE } else { READ_ONLY },
+                if valid_name { pal.text_on_accent } else { pal.text_dim },
             );
 
             let cancel_resp = p.ui.interact(cancel_rect, egui::Id::new("attr_add_cancel"), Sense::click());
             if cancel_resp.hovered() {
-                p.ui.painter().rect_filled(cancel_rect, 2.0, Color32::from_rgb(45, 48, 58));
+                p.ui.painter().rect_filled(cancel_rect, 2.0, current_pal().hover);
             }
-            rustudio_engine::ti::paint(p.ui.painter(), Rect::from_center_size(cancel_rect.center(), Vec2::splat(11.0)), "x", TEXT);
+            rustudio_engine::ti::paint(p.ui.painter(), Rect::from_center_size(cancel_rect.center(), Vec2::splat(11.0)), "x", current_pal().text);
 
             let (enter, esc) = p.ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
             if esc || cancel_resp.clicked() {
@@ -3261,16 +3296,16 @@ impl Editor {
 
         if attrs.is_empty() && self.props.adding_attr.is_none() {
             let (r, _, _) = Self::cells(p, "attrs:none");
-            Self::name_text(p, r, -0.5, "No Attribute has been added yet", READ_ONLY.gamma_multiply(1.6), None);
+            Self::name_text(p, r, -0.5, "No Attribute has been added yet", current_pal().text_dim.gamma_multiply(1.6), None);
         }
         for (k, val, mixed) in attrs {
             let row_key = format!("attr:{k}");
             let (r, vr, resp) = Self::cells(p, &row_key);
-            Self::name_text(p, r, 0.0, &k, TEXT, None);
+            Self::name_text(p, r, 0.0, &k, current_pal().text, None);
             let x_rect = Rect::from_center_size(Pos2::new(vr.max.x - 8.0, vr.center().y), Vec2::splat(12.0));
             let val_rect = Rect::from_min_max(vr.min, Pos2::new((x_rect.min.x - 4.0).max(vr.min.x), vr.max.y));
             let x_hover = p.ui.ctx().pointer_latest_pos().is_some_and(|q| x_rect.expand(3.0).contains(q));
-            rustudio_engine::ti::paint(p.ui.painter(), x_rect, "x", if x_hover { Color32::WHITE } else { TEXT });
+            rustudio_engine::ti::paint(p.ui.painter(), x_rect, "x", if x_hover { current_pal().danger } else { current_pal().text_muted });
             if resp.clicked() && resp.interact_pointer_pos().is_some_and(|q| x_rect.expand(3.0).contains(q)) {
                 edits.push(Edit::RemoveAttr(k));
                 continue;
@@ -3281,14 +3316,16 @@ impl Editor {
                 Variant::Bool(b) => {
                     let br = Rect::from_min_size(Pos2::new(val_rect.min.x + 2.0, val_rect.center().y - 7.0), Vec2::splat(14.0));
                     let painter = p.ui.painter();
+                    let pal = current_pal();
                     if mixed {
-                        painter.rect_filled(br, 2.0, Color32::from_rgb(170, 172, 182));
-                        painter.rect_filled(Rect::from_center_size(br.center(), Vec2::new(8.0, 2.0)), 0.5, Color32::from_rgb(25, 26, 31));
+                        painter.rect_filled(br, 3.0, pal.accent_soft);
+                        painter.rect_filled(Rect::from_center_size(br.center(), Vec2::new(8.0, 2.0)), 0.5, pal.text_on_accent);
                     } else if *b {
-                        painter.rect_filled(br, 2.0, Color32::from_rgb(230, 231, 233));
-                        rustudio_engine::ti::paint(painter, br.shrink(1.0), "check", Color32::from_rgb(25, 26, 31));
+                        painter.rect_filled(br, 3.0, pal.accent);
+                        rustudio_engine::ti::paint(painter, br.shrink(1.0), "check", pal.text_on_accent);
                     } else {
-                        painter.rect_filled(br, 2.0, BOX_OFF);
+                        painter.rect_filled(br, 3.0, pal.checkbox_bg);
+                        painter.rect_stroke(br, 3.0, Stroke::new(1.0, pal.border_strong), egui::StrokeKind::Inside);
                     }
                     if clicked_val {
                         edits.push(Edit::SetAttr(k, Variant::Bool(if mixed { true } else { !b })));
@@ -3297,8 +3334,8 @@ impl Editor {
                 Variant::Color3(c) => {
                     let rgb = [(c.r * 255.0).round() as u8, (c.g * 255.0).round() as u8, (c.b * 255.0).round() as u8];
                     let sw = Rect::from_min_size(Pos2::new(val_rect.min.x + 2.0, val_rect.center().y - 6.0), Vec2::splat(12.0));
-                    p.ui.painter().rect_filled(sw, 1.0, if mixed { BOX_OFF } else { Color32::from_rgb(rgb[0], rgb[1], rgb[2]) });
-                    p.ui.painter().rect_stroke(sw, 1.0, Stroke::new(1.0, BAND), egui::StrokeKind::Inside);
+                    p.ui.painter().rect_filled(sw, 1.0, if mixed { current_pal().input_bg } else { Color32::from_rgb(rgb[0], rgb[1], rgb[2]) });
+                    p.ui.painter().rect_stroke(sw, 1.0, Stroke::new(1.0, current_pal().border), egui::StrokeKind::Inside);
                     let tv = Rect::from_min_max(Pos2::new(sw.max.x + 6.0, val_rect.min.y), val_rect.max);
                     let on_swatch = cfg!(target_os = "android")
                         || rustudio_core::rustudio_settings::mobile_floating_windows()
@@ -3308,7 +3345,7 @@ impl Editor {
                     }
                     let shown = if mixed { MIXED_LABEL.to_string() } else { format!("[{}, {}, {}]", rgb[0], rgb[1], rgb[2]) };
                     let plain = if mixed { String::new() } else { format!("{}, {}, {}", rgb[0], rgb[1], rgb[2]) };
-                    let col = if mixed { MIXED_COLOR } else { TEXT };
+                    let col = if mixed { current_pal().text_muted } else { current_pal().text };
                     let editing = self.props.editing.as_ref().is_some_and(|(ek, _)| ek == &row_key);
                     if !editing {
                         Self::value_label(p, tv, &shown, col);
@@ -3336,11 +3373,11 @@ impl Editor {
                 Variant::BrickColor(b) => {
                     let rgb = rustudio_render::scene::brick_rgb(*b);
                     let sw = Rect::from_min_size(Pos2::new(val_rect.min.x + 2.0, val_rect.center().y - 6.0), Vec2::splat(12.0));
-                    p.ui.painter().rect_filled(sw, 1.0, if mixed { BOX_OFF } else { Color32::from_rgb(rgb[0], rgb[1], rgb[2]) });
-                    p.ui.painter().rect_stroke(sw, 1.0, Stroke::new(1.0, BAND), egui::StrokeKind::Inside);
+                    p.ui.painter().rect_filled(sw, 1.0, if mixed { current_pal().input_bg } else { Color32::from_rgb(rgb[0], rgb[1], rgb[2]) });
+                    p.ui.painter().rect_stroke(sw, 1.0, Stroke::new(1.0, current_pal().border), egui::StrokeKind::Inside);
                     let tv = Rect::from_min_max(Pos2::new(sw.max.x + 6.0, val_rect.min.y), val_rect.max);
                     let shown = if mixed { MIXED_LABEL.to_string() } else { b.to_string() };
-                    Self::value_label(p, tv, &shown, if mixed { MIXED_COLOR } else { TEXT });
+                    Self::value_label(p, tv, &shown, if mixed { current_pal().text_muted } else { current_pal().text });
                     if clicked_val {
                         self.props.ribbon_brick = None;
                         self.props.brick_popup_attr = Some(k.clone());
@@ -3360,12 +3397,12 @@ impl Editor {
                     );
                     let dots = Rect::from_min_max(Pos2::new(val_rect.max.x - dots_w, val_rect.min.y), val_rect.max);
                     if mixed {
-                        p.ui.painter().rect_filled(bar, 1.0, BOX_OFF);
+                        p.ui.painter().rect_filled(bar, 1.0, current_pal().input_bg);
                     } else {
                         crate::sequence_editors::paint_color_gradient(p.ui.painter(), bar, &cs.keypoints);
                     }
-                    p.ui.painter().rect_stroke(bar, 1.0, Stroke::new(1.0, BAND), egui::StrokeKind::Inside);
-                    rustudio_engine::ti::paint(p.ui.painter(), Rect::from_center_size(dots.center(), Vec2::splat(13.0)), "dots", TEXT);
+                    p.ui.painter().rect_stroke(bar, 1.0, Stroke::new(1.0, current_pal().border), egui::StrokeKind::Inside);
+                    rustudio_engine::ti::paint(p.ui.painter(), Rect::from_center_size(dots.center(), Vec2::splat(13.0)), "dots", current_pal().text);
                     if clicked_val {
                         self.open_color_seq_dialog("Attributes", Some(k.clone()), cs.clone());
                     }
@@ -3379,12 +3416,12 @@ impl Editor {
                     );
                     let dots = Rect::from_min_max(Pos2::new(val_rect.max.x - dots_w, val_rect.min.y), val_rect.max);
                     if mixed {
-                        p.ui.painter().rect_filled(bar, 1.0, BOX_OFF);
-                        p.ui.painter().rect_stroke(bar, 1.0, Stroke::new(1.0, BAND), egui::StrokeKind::Inside);
+                        p.ui.painter().rect_filled(bar, 1.0, current_pal().input_bg);
+                        p.ui.painter().rect_stroke(bar, 1.0, Stroke::new(1.0, current_pal().border), egui::StrokeKind::Inside);
                     } else {
                         crate::sequence_editors::paint_number_sparkline(p.ui.painter(), bar, &ns.keypoints, spec);
                     }
-                    rustudio_engine::ti::paint(p.ui.painter(), Rect::from_center_size(dots.center(), Vec2::splat(13.0)), "dots", TEXT);
+                    rustudio_engine::ti::paint(p.ui.painter(), Rect::from_center_size(dots.center(), Vec2::splat(13.0)), "dots", current_pal().text);
                     if clicked_val {
                         self.open_number_seq_dialog("Attributes", Some(k.clone()), spec, ns.clone());
                     }
@@ -3393,7 +3430,7 @@ impl Editor {
                     let g = rustudio_core::math::v3(*v3);
                     let shown = if mixed { MIXED_LABEL.to_string() } else { fmt_v3(g) };
                     let init = if mixed { "" } else { shown.as_str() };
-                    let col = if mixed { MIXED_COLOR } else { TEXT };
+                    let col = if mixed { current_pal().text_muted } else { current_pal().text };
                     if let Some(t) = self.text_cell_ex(p, &row_key, val_rect, &shown, init, col, false, clicked_val) {
                         if let Some(n) = parse_v3(&t) {
                             edits.push(Edit::SetAttr(k, Variant::Vector3(rustudio_core::math::rv3(n))));
@@ -3403,7 +3440,7 @@ impl Editor {
                 Variant::String(s) => {
                     let shown = if mixed { MIXED_LABEL } else { s.lines().next().unwrap_or("") };
                     let init = if mixed { "" } else { s.as_str() };
-                    let col = if mixed { MIXED_COLOR } else { TEXT };
+                    let col = if mixed { current_pal().text_muted } else { current_pal().text };
                     if let Some(t) = self.text_cell_ex(p, &row_key, val_rect, shown, init, col, false, clicked_val) {
                         edits.push(Edit::SetAttr(k, Variant::String(t)));
                     }
@@ -3419,7 +3456,7 @@ impl Editor {
                             .map(|(_, lbl)| (*lbl).to_string())
                             .unwrap_or_else(|| if cur_id.is_empty() { font.family.clone() } else { cur_id.to_string() })
                     };
-                    Self::value_label(p, val_rect, &cur_label, if mixed { MIXED_COLOR } else { TEXT });
+                    Self::value_label(p, val_rect, &cur_label, if mixed { current_pal().text_muted } else { current_pal().text });
                     let fid_popup = egui::Id::new(("attr_font_popup", &k));
                     if clicked_val {
                         egui::Popup::open_id(p.ui.ctx(), fid_popup);
@@ -3443,10 +3480,10 @@ impl Editor {
                                         let (ir, iresp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 19.0), Sense::click());
                                         let is_cur = !mixed && *fid == cur_id;
                                         if is_cur || iresp.hovered() {
-                                            let bg = if is_cur { Color32::from_rgb(19, 35, 93) } else { Color32::from_rgb(45, 48, 58) };
+                                            let bg = if is_cur { current_pal().selection } else { current_pal().hover };
                                             ui.painter().rect_filled(ir, 0.0, bg);
                                         }
-                                        ui.painter().text(Pos2::new(ir.min.x + 6.0, ir.center().y), egui::Align2::LEFT_CENTER, *flabel, FontId::proportional(FONT), TEXT);
+                                        ui.painter().text(Pos2::new(ir.min.x + 6.0, ir.center().y), egui::Align2::LEFT_CENTER, *flabel, FontId::proportional(FONT), current_pal().text);
                                         if iresp.clicked() {
                                             picked_fam = Some(*fid);
                                         }
@@ -3465,7 +3502,7 @@ impl Editor {
                     let cur_ori = cur_xf.orientation_deg();
                     let shown = if mixed { MIXED_LABEL.to_string() } else { fmt_v3(cur_xf.pos) };
                     let init = if mixed { "" } else { shown.as_str() };
-                    let col = if mixed { MIXED_COLOR } else { TEXT };
+                    let col = if mixed { current_pal().text_muted } else { current_pal().text };
                     if let Some(t) = self.text_cell_ex(p, &row_key, val_rect, &shown, init, col, false, clicked_val) {
                         if let Some(np) = parse_v3(&t) {
                             let ncf = Xform { pos: np, rot: cur_xf.rot }.to_cframe();
@@ -3482,10 +3519,10 @@ impl Editor {
                         for (part, vec_val) in [("Position", cur_xf.pos), ("Orientation", cur_ori)] {
                             let ckey = format!("{row_key}.{part}");
                             let (cr, cv, cresp) = Self::cells(p, &ckey);
-                            Self::name_text(p, cr, 1.0, part, TEXT, None);
+                            Self::name_text(p, cr, 1.0, part, current_pal().text, None);
                             let pshown = fmt_v3(vec_val);
                             let on_v = cresp.clicked() && cresp.interact_pointer_pos().is_some_and(|q| q.x >= cv.min.x);
-                            if let Some(t) = self.text_cell_ex(p, &ckey, cv, &pshown, &pshown, TEXT, false, on_v) {
+                            if let Some(t) = self.text_cell_ex(p, &ckey, cv, &pshown, &pshown, current_pal().text, false, on_v) {
                                 if let Some(nv) = parse_v3(&t) {
                                     let ncf = if part == "Position" {
                                         Xform { pos: nv, rot: cur_xf.rot }.to_cframe()
@@ -3509,7 +3546,7 @@ impl Editor {
                 | Variant::Rect(_) => {
                     let shown = if mixed { MIXED_LABEL.to_string() } else { value_text(&self.game.doc, &val) };
                     let init = if mixed { "" } else { shown.as_str() };
-                    let col = if mixed { MIXED_COLOR } else { TEXT };
+                    let col = if mixed { current_pal().text_muted } else { current_pal().text };
                     if let Some(t) = self.text_cell_ex(p, &row_key, val_rect, &shown, init, col, false, clicked_val) {
                         if let Some(nv) = parse_like(&val, &t) {
                             edits.push(Edit::SetAttr(k, nv));
@@ -3518,7 +3555,7 @@ impl Editor {
                 }
                 _ => {
                     let shown = if mixed { MIXED_LABEL.to_string() } else { value_text(&self.game.doc, &val) };
-                    Self::value_label(p, val_rect, &shown, if mixed { MIXED_COLOR } else { READ_ONLY });
+                    Self::value_label(p, val_rect, &shown, if mixed { current_pal().text_muted } else { current_pal().text_dim });
                 }
             }
         }
@@ -3536,9 +3573,6 @@ fn has_valid_primary_part(doc: &doc::Document, m: Ref) -> bool {
 }
 
 fn model_pivot_doc(doc: &doc::Document, r: Ref) -> Option<Xform> {
-    if let Some(xf) = crate::part_drag::editor_model_pivot(doc, r) {
-        return Some(xf);
-    }
     if !doc.class_of(r).is_some_and(|c| doc::is_a(&c, "Model")) {
         return None;
     }
@@ -3553,25 +3587,68 @@ fn model_pivot_doc(doc: &doc::Document, r: Ref) -> Option<Xform> {
     if let Some(wp) = cf_of(doc.prop(r, "WorldPivotData")) {
         return Some(wp);
     }
-    let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
-    for desc in doc.dom.descendants_of(r) {
-        if !doc::is_a(desc.class.as_str(), "BasePart") {
-            continue;
-        }
-        let Some(xf) = cf_of(doc.prop(desc.referent(), "CFrame")) else { continue };
-        let size = match doc.prop(desc.referent(), "Size") {
-            Some(Variant::Vector3(v)) => rustudio_core::math::v3(v),
-            _ => Vec3::ONE,
-        };
-        let half = Vec3::new(
-            (xf.rot.x_axis.x.abs() * size.x + xf.rot.y_axis.x.abs() * size.y + xf.rot.z_axis.x.abs() * size.z) * 0.5,
-            (xf.rot.x_axis.y.abs() * size.x + xf.rot.y_axis.y.abs() * size.y + xf.rot.z_axis.y.abs() * size.z) * 0.5,
-            (xf.rot.x_axis.z.abs() * size.x + xf.rot.y_axis.z.abs() * size.y + xf.rot.z_axis.z.abs() * size.z) * 0.5,
-        );
-        lo = lo.min(xf.pos - half);
-        hi = hi.max(xf.pos + half);
+    // Cache fallback descendant AABB pivot per (doc.id, tree_revision, journal_end, r)
+    // and skip Bones / animation data subtrees so skinned models with 30k+ descendants
+    // never stall the Properties panel.
+    thread_local! {
+        static MODEL_PIVOT_CACHE: std::cell::RefCell<Vec<((u64, u64, u64, Ref), Xform)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
     }
-    Some(Xform { pos: if lo.is_finite() { (lo + hi) * 0.5 } else { Vec3::ZERO }, rot: glam::Mat3::IDENTITY })
+    let key = (doc.id, doc.tree_revision, doc.journal_end(), r);
+    if let Some(hit) = MODEL_PIVOT_CACHE.with(|c| {
+        c.borrow().iter().find(|(k, _)| *k == key).map(|(_, xf)| *xf)
+    }) {
+        return Some(hit);
+    }
+    let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    if let Some(root_inst) = doc.dom.get_by_ref(r) {
+        let mut stack: Vec<Ref> = root_inst.children().to_vec();
+        while let Some(cur) = stack.pop() {
+            let Some(desc) = doc.dom.get_by_ref(cur) else {
+                continue;
+            };
+            if matches!(
+                desc.class.as_str(),
+                "Bone"
+                    | "KeyframeSequence"
+                    | "CurveAnimation"
+                    | "Keyframe"
+                    | "Pose"
+                    | "NumberPose"
+                    | "KeyframeMarker"
+            ) {
+                continue;
+            }
+            if doc::is_a(desc.class.as_str(), "BasePart") {
+                if let Some(xf) = cf_of(doc.prop(cur, "CFrame")) {
+                    let size = match doc.prop(cur, "Size") {
+                        Some(Variant::Vector3(v)) => rustudio_core::math::v3(v),
+                        _ => Vec3::ONE,
+                    };
+                    let half = Vec3::new(
+                        (xf.rot.x_axis.x.abs() * size.x + xf.rot.y_axis.x.abs() * size.y + xf.rot.z_axis.x.abs() * size.z) * 0.5,
+                        (xf.rot.x_axis.y.abs() * size.x + xf.rot.y_axis.y.abs() * size.y + xf.rot.z_axis.y.abs() * size.z) * 0.5,
+                        (xf.rot.x_axis.z.abs() * size.x + xf.rot.y_axis.z.abs() * size.y + xf.rot.z_axis.z.abs() * size.z) * 0.5,
+                    );
+                    lo = lo.min(xf.pos - half);
+                    hi = hi.max(xf.pos + half);
+                }
+            }
+            stack.extend_from_slice(desc.children());
+        }
+    }
+    let res = Xform {
+        pos: if lo.is_finite() { (lo + hi) * 0.5 } else { Vec3::ZERO },
+        rot: glam::Mat3::IDENTITY,
+    };
+    MODEL_PIVOT_CACHE.with(|c| {
+        let mut v = c.borrow_mut();
+        if v.len() >= 16 {
+            v.remove(0);
+        }
+        v.push((key, res));
+    });
+    Some(res)
 }
 
 fn attachment_parent_world_xform(doc: &doc::Document, r: Ref) -> Xform {
@@ -5055,5 +5132,53 @@ mod tests {
         let (mut doc, ws) = test_doc();
         let part = doc.insert(ws, InstanceBuilder::new("Part"));
         assert_eq!(read_prop_value_doc(&doc, None, part, "Part", "ResizeableFaces"), Some(Variant::Faces(Faces::all())));
+    }
+
+    #[test]
+    fn model_world_pivot_skips_bones_and_anim_subtrees_and_invalidates_cache() {
+        let (mut doc, ws) = test_doc();
+        let model = doc.insert(ws, rbx_dom_weak::InstanceBuilder::new("Model").with_name("SkinnedModel"));
+        let p1 = doc.insert(
+            model,
+            rbx_dom_weak::InstanceBuilder::new("MeshPart")
+                .with_name("Body")
+                .with_property("CFrame", cf(glam::Vec3::new(0.0, 2.0, 0.0)))
+                .with_property("Size", v3_var(glam::Vec3::new(2.0, 2.0, 2.0))),
+        );
+        let p2 = doc.insert(
+            model,
+            rbx_dom_weak::InstanceBuilder::new("MeshPart")
+                .with_name("Head")
+                .with_property("CFrame", cf(glam::Vec3::new(0.0, 6.0, 0.0)))
+                .with_property("Size", v3_var(glam::Vec3::new(2.0, 2.0, 2.0))),
+        );
+        // Add Bones and KeyframeSequences with extreme CFrames that must not affect Model pivot
+        for i in 0..50 {
+            doc.insert(
+                p1,
+                rbx_dom_weak::InstanceBuilder::new("Bone")
+                    .with_name(format!("Bone_{i}"))
+                    .with_property("CFrame", cf(glam::Vec3::new(999.0, 999.0, 999.0))),
+            );
+        }
+        let kfs = doc.insert(model, rbx_dom_weak::InstanceBuilder::new("KeyframeSequence").with_name("Idle"));
+        let kf = doc.insert(kfs, rbx_dom_weak::InstanceBuilder::new("Keyframe"));
+        doc.insert(
+            kf,
+            rbx_dom_weak::InstanceBuilder::new("Pose")
+                .with_name("Bone_0")
+                .with_property("CFrame", cf(glam::Vec3::new(-999.0, -999.0, -999.0))),
+        );
+
+        let piv1 = super::model_pivot_doc(&doc, model).expect("pivot");
+        assert_vec3_near(piv1.pos, glam::Vec3::new(0.0, 4.0, 0.0), 1e-3);
+        // Second call hits cache with identical result
+        let piv2 = super::model_pivot_doc(&doc, model).expect("cached pivot");
+        assert_vec3_near(piv2.pos, glam::Vec3::new(0.0, 4.0, 0.0), 1e-3);
+
+        // Moving p2 bumps journal_end and invalidates cache immediately
+        doc.set_prop_live(p2, rbx_dom_weak::ustr("CFrame"), cf(glam::Vec3::new(0.0, 10.0, 0.0)));
+        let piv3 = super::model_pivot_doc(&doc, model).expect("updated pivot");
+        assert_vec3_near(piv3.pos, glam::Vec3::new(0.0, 6.0, 0.0), 1e-3);
     }
 }

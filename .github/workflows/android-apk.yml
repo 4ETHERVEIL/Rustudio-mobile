@@ -173,6 +173,10 @@ jobs:
     needs: [android-checks, build-arch]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      # "true" only when the APK was signed with the permanent
+      # ANDROID_SIGNING_PEM key (see the pack step), never the throw-away CI key.
+      signed: ${{ steps.pack.outputs.signed }}
     steps:
       - uses: actions/checkout@v4
 
@@ -329,6 +333,16 @@ jobs:
                   if_el = ET.SubElement(provider_el, "intent-filter")
                   ET.SubElement(if_el, "action", {a_name: "android.content.action.DOCUMENTS_PROVIDER"})
 
+              # 4. Register DiscordPresenceService (24/7 background Discord Rich Presence keepalive)
+              service_cls = "com.logosforgestudios.rustudio.DiscordPresenceService"
+              existing_svc = [s for s in app_el.findall("service") if s.attrib.get(a_name) == service_cls]
+              if not existing_svc:
+                  ET.SubElement(app_el, "service", {
+                      a_name: service_cls,
+                      f"{{{ANDROID_NS}}}exported": "false",
+                      f"{{{ANDROID_NS}}}foregroundServiceType": "dataSync",
+                  })
+
           tree.write(path, encoding="utf-8", xml_declaration=True)
           PYMANIFEST
           java -jar /tmp/apktool.jar b --use-aapt2 /tmp/apk-decoded -o /tmp/apk-manifest-patched.apk
@@ -398,6 +412,7 @@ jobs:
               --ks-pass pass:rustudio_ci --key-pass pass:rustudio_ci \
               --v1-signing-enabled true --v2-signing-enabled true "$FINAL"
             rm -f /tmp/signing.pem /tmp/signing.p12
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           elif [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
             echo "::error::ANDROID_SIGNING_PEM secret is required for release tag builds to preserve in-place APK upgrades"
             exit 1
@@ -445,7 +460,10 @@ jobs:
             "com.logosforgestudios.rustudio.RustudioDocumentsProvider" \
             "com.logosforgestudios.rustudio.documents" \
             "android.permission.MANAGE_DOCUMENTS" \
-            "android.content.action.DOCUMENTS_PROVIDER"; do
+            "android.content.action.DOCUMENTS_PROVIDER" \
+            "com.logosforgestudios.rustudio.DiscordPresenceService" \
+            "android.permission.FOREGROUND_SERVICE" \
+            "android.permission.FOREGROUND_SERVICE_DATA_SYNC"; do
             grep -q "$needle" <<< "$MANIFEST_DUMP" || { echo "ERROR: missing $needle in AndroidManifest.xml"; exit 1; }
           done
           echo "VERIFIED AndroidManifest.xml Discord OAuth2, queries, and SAF DocumentsProvider entries" 
@@ -460,7 +478,12 @@ jobs:
 
   release-android:
     name: Publish Android APK to GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # A `v*` tag publishes that tag; every push to main publishes (or refreshes)
+    # the release named after the workspace version in Cargo.toml, but only
+    # when the APK carries the permanent signing key: a build signed with the
+    # throw-away CI key could never be updated in place, so it stays an
+    # Actions artifact and is not released.
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && needs.universal-apk.outputs.signed == 'true')
     needs: [universal-apk]
     runs-on: ubuntu-latest
     permissions:
@@ -481,16 +504,24 @@ jobs:
         run: |
           cd dist
           sha256sum "rustudio-v${{ steps.ver.outputs.version }}-universal-release.apk" > SHA256SUMS-android.txt
+          # The in-app updater (src/update.rs) looks for an asset named exactly
+          # "SHA256SUMS" to verify the APK before installing it.
+          cp SHA256SUMS-android.txt SHA256SUMS
           cat SHA256SUMS-android.txt
       - name: Upload APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          case "${GITHUB_REF}" in
+            refs/tags/v*) TAG="${GITHUB_REF_NAME}" ;;
+            *) TAG="v${{ steps.ver.outputs.version }}" ;;
+          esac
           APK="dist/rustudio-v${{ steps.ver.outputs.version }}-universal-release.apk"
           SUMS="dist/SHA256SUMS-android.txt"
+          SUMS2="dist/SHA256SUMS"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" "$SUMS" --clobber
+            # Same version pushed again: replace the files in place.
+            gh release upload "$TAG" "$APK" "$SUMS" "$SUMS2" --clobber
           else
-            gh release create "$TAG" "$APK" "$SUMS" --title "Rustudio $TAG" --generate-notes
+            gh release create "$TAG" "$APK" "$SUMS" "$SUMS2" --target "${GITHUB_SHA}" --title "Rustudio $TAG" --generate-notes
           fi
