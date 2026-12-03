@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v1.1.0-r2 (2026-12-03)
+
+### Finding what is slow
+- **Status bar quality readout**: the bottom-right now reads `13 fps · L3 77/12 ms`: the active quality level (or `Custom`), the mean frame interval and the mean render time of the recent frames. When the first number is far above the second, the time goes to something other than drawing the 3D view (UI, scene updates, waiting), which is what a profile needs to know before the next optimisation. Send a screenshot of it while dragging.
+- Version `1.1.0-r2` (`Cargo.toml`, `manifest.yaml` with `version_code` 16842773, `Cargo.lock`).
+
 ## v1.1.0-r1 (2026-12-03)
 
 ### Touch controls & smoothness on every device

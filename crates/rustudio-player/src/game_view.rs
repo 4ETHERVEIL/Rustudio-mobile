@@ -2340,6 +2340,16 @@ impl Game {
         }
     }
 
+    /// The status bar's quality readout: the active level and the recent
+    /// frame / render times ("L3 77/12 ms"), or "Custom" when no preset or
+    /// automatic level drives the view.
+    pub fn quality_readout(&self) -> String {
+        match self.quality_profile() {
+            Some(profile) => format!("L{} {}", profile.level(), self.automatic_quality.timings()),
+            None => "Custom".to_string(),
+        }
+    }
+
     fn quality_profile(&self) -> Option<rustudio_render::quality::Profile> {
         if self.is_playing() {
             if let Some(level) = rustudio_engine::gui::share().saved_quality {

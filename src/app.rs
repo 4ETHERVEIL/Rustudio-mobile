@@ -3890,7 +3890,7 @@ impl Editor {
                 "Snap off".into()
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(if self.fps >= 0.5 { format!("{:.0} fps", self.fps) } else { "idle".into() }).color(theme::current().text_dim));
+                ui.label(RichText::new(if self.fps >= 0.5 { format!("{:.0} fps · {}", self.fps, self.game.quality_readout()) } else { "idle".into() }).color(theme::current().text_dim));
             });
         });
     }

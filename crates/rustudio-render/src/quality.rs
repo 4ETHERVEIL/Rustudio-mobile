@@ -282,6 +282,17 @@ impl Automatic {
         }
     }
 
+    /// "77/12 ms": the mean frame interval and the mean render time of the
+    /// recent frames, for the status bar. The first is what the user feels;
+    /// when it is far above the second, the time goes to something other
+    /// than drawing the 3D view (the UI, scene updates, waiting on vsync).
+    pub fn timings(&self) -> String {
+        if self.times.count == 0 {
+            return "-- ms".to_string();
+        }
+        format!("{:.0}/{:.0} ms", self.times.mean(), self.render_times.mean())
+    }
+
     fn step(&mut self, up: bool, fast: bool) {
         let previous = self.level;
         if std::env::var_os("RUSTUDIO_QUALITY_TRACE").is_some() {
