@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v1.1.0-r3 (2026-12-04)
+
+### Mobile performance
+- Automatic quality now lowers the 3D viewport resolution when frame times remain slow after optional rendering passes are disabled. It recovers gradually when frame times improve; editor UI remains at native resolution.
+- Version `1.1.0-r3` (`Cargo.toml`, `manifest.yaml` version code `16842774`, and workspace entries in `Cargo.lock`).
+
 ## v1.1.0-r2 (2026-12-03)
 
 ### Finding what is slow
