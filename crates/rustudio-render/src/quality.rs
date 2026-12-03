@@ -1,5 +1,13 @@
 //! Frame-time driven viewport quality: Studio's automatic graphics level as
 //! observed on Windows, mapped to this renderer's passes.
+//!
+//! Besides the pass-selection level, this module also owns an adaptive
+//! render-resolution multiplier. A weak/tile GPU can be fill-bound even at
+//! level 1 (every optional pass is already off): drawing fewer 3D pixels is
+//! then the remaining way to recover frame time. The multiplier drops quickly
+//! and recovers slowly to avoid resolution oscillation.
+
+use std::time::Instant;
 
 const MAX_LEVEL: u8 = 21;
 const START_LEVEL: u8 = 5;
@@ -194,6 +202,9 @@ pub struct Automatic {
     backoff: u16,
     last_up: bool,
     step_hill: [f32; 21],
+    /// Multiplier on the user's 3D resolution setting, learned from frame time.
+    resolution_scale: f32,
+    resolution_step_at: Instant,
 }
 
 /// Weak-GPU mode's first level: the lowest, with HBAO, sun and light
@@ -215,8 +226,18 @@ impl Default for Automatic {
             backoff: 1,
             last_up: false,
             step_hill: [1.0; 21],
+            resolution_scale: 1.0,
+            resolution_step_at: Instant::now(),
         }
     }
+}
+
+fn adaptive_resolution_disabled() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| {
+        std::env::var("RUSTUDIO_ADAPTIVE_RES")
+            .is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("off"))
+    })
 }
 
 impl Automatic {
@@ -291,6 +312,49 @@ impl Automatic {
             return "-- ms".to_string();
         }
         format!("{:.0}/{:.0} ms", self.times.mean(), self.render_times.mean())
+    }
+
+    /// Mean frame interval of the recent frames, for adaptive resolution.
+    pub fn mean_frame_ms(&self) -> Option<f32> {
+        (self.times.count > 0).then(|| self.times.mean())
+    }
+
+    /// Multiplier on the user's 3D resolution setting (1.0 = untouched).
+    pub fn resolution_scale(&self) -> f32 {
+        self.resolution_scale
+    }
+
+    /// Learn a 3D resolution multiplier from frame time. Disable it for a
+    /// Custom profile, where the user chose every render setting by hand.
+    pub fn update_resolution_scale(&mut self, enabled: bool) {
+        use rustudio_core::mech as m;
+        if !enabled || adaptive_resolution_disabled() {
+            self.resolution_scale = 1.0;
+            return;
+        }
+        let Some(ms) = self.mean_frame_ms() else { return };
+        let interval = if ms > m::ADAPTIVE_RES_DOWN_MS {
+            m::ADAPTIVE_RES_DOWN_INTERVAL_S
+        } else {
+            m::ADAPTIVE_RES_UP_INTERVAL_S
+        };
+        if self.resolution_step_at.elapsed().as_secs_f32() < interval {
+            return;
+        }
+        let next = if ms > m::ADAPTIVE_RES_FAST_MS {
+            (self.resolution_scale - m::ADAPTIVE_RES_FAST_STEP).max(m::ADAPTIVE_RES_MIN)
+        } else if ms > m::ADAPTIVE_RES_DOWN_MS {
+            (self.resolution_scale - m::ADAPTIVE_RES_DOWN_STEP).max(m::ADAPTIVE_RES_MIN)
+        } else if ms < m::ADAPTIVE_RES_UP_MS {
+            (self.resolution_scale + m::ADAPTIVE_RES_DOWN_STEP).min(1.0)
+        } else {
+            return;
+        };
+        if (next - self.resolution_scale).abs() < 0.01 {
+            return;
+        }
+        self.resolution_scale = next;
+        self.resolution_step_at = Instant::now();
     }
 
     fn step(&mut self, up: bool, fast: bool) {

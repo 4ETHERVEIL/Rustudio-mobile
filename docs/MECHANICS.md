@@ -3004,3 +3004,13 @@ the head, `ticks/own-contact-solve.patch`); pushing a server-owned character (T1
 bodies that are not characters and their 60 Hz stepping (T14); a pushed block lagging its pusher by a tick of
 friction (T10).
 
+## Adaptive 3D resolution (rustudio's own, estimated)
+
+| Rule | What the code does | Source |
+|---|---|---|
+| Why | Automatic quality turns passes off down to level 1, where no optional pass remains; a phone GPU can still be fill-bound. The supplied baseplate recording showed about 12 fps and 85 ms per frame while dragging an object | user's 2026-12-03 screen recording; `crates/rustudio-render/src/quality.rs` |
+| Multiplier | `resolution_scale` multiplies the user's 3D resolution setting (75% by default on Android); UI/text stay native. Starts at 1.0, floor `ADAPTIVE_RES_MIN = 0.15` (11.25% of panel pixels at the Android default) | `mech.rs`; estimated |
+| Down | mean frame interval > `ADAPTIVE_RES_DOWN_MS = 36` steps down `0.10` at most once per `ADAPTIVE_RES_DOWN_INTERVAL_S = 1.0`; above `ADAPTIVE_RES_FAST_MS = 60` the step is `0.25` | estimated from the measured slow frames; one target reallocation per second limits hitches |
+| Up | mean < `ADAPTIVE_RES_UP_MS = 24` steps up `0.10` after `ADAPTIVE_RES_UP_INTERVAL_S = 3.0`; 24–36 ms is a deadband | estimated; slower recovery avoids oscillation |
+| Off | A Custom profile or `RUSTUDIO_ADAPTIVE_RES=0` keeps the user's scale untouched | `quality.rs` |
+

@@ -390,6 +390,18 @@ pub const SELFTEST_PERF_SECONDS: f32 = 5.0; // the self-test's perf step (round 
 pub const JOURNAL_LIMIT: usize = 1_000_000; // change-journal entries kept before readers must rebuild
 pub const RENDER_CELL: f32 = 128.0; // studs per side of a static-batch culling cell
 pub const LOD_MIN_PX: f32 = 1.0; // parts whose bounding radius covers fewer pixels are skipped
+// Adaptive 3D render-resolution multiplier (rustudio-render quality.rs). A
+// tile GPU can remain fill-bound at quality level 1, after optional passes are
+// already off; fewer 3D pixels can then improve frame time. Estimated from the
+// 12 fps / 85 ms frames in the supplied baseplate recording.
+pub const ADAPTIVE_RES_MIN: f32 = 0.15; // floor: 15% of 75% Android default = 11.25% of panel pixels; UI remains native
+pub const ADAPTIVE_RES_DOWN_MS: f32 = 36.0; // mean frame interval above this steps down (~28 fps)
+pub const ADAPTIVE_RES_FAST_MS: f32 = 60.0; // above this the step is large (~17 fps or worse)
+pub const ADAPTIVE_RES_UP_MS: f32 = 24.0; // mean frame interval below this steps back up (~42 fps)
+pub const ADAPTIVE_RES_DOWN_STEP: f32 = 0.10; // normal step down
+pub const ADAPTIVE_RES_FAST_STEP: f32 = 0.25; // step down on a badly slow device
+pub const ADAPTIVE_RES_DOWN_INTERVAL_S: f32 = 1.0; // at most one step down per second (avoid target reallocations)
+pub const ADAPTIVE_RES_UP_INTERVAL_S: f32 = 3.0; // recovery is deliberately slower than the drop
 pub const STATIC_SETTLE_S: f32 = 0.5; // new parts join the static batches after this long without more new parts
 pub const PENDING_MAX: usize = 4096; // ...or as soon as this many are waiting
 pub const DYNAMIC_SETTLE_S: f32 = 5.0; // a per-frame part this long without changes rejoins the static batches

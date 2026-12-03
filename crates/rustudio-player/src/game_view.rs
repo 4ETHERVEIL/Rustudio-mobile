@@ -2386,7 +2386,8 @@ impl Game {
         started: std::time::Instant,
     ) {
         let playing = self.is_playing();
-        let quality_start = self.quality_profile().map(|_| std::time::Instant::now());
+        let quality = self.quality_profile();
+        let quality_start = quality.map(|_| std::time::Instant::now());
         if let Some(now) = quality_start {
             let gpu_ms = rustudio_render::gpu_timing::last_scene_ms();
             if let Some((last, was_playing)) = self.quality_frame_at.replace((now, playing)) {
@@ -2399,7 +2400,7 @@ impl Game {
         } else {
             self.quality_frame_at = None;
         }
-        let quality = self.quality_profile();
+        self.automatic_quality.update_resolution_scale(quality.is_some());
         // WireframeHandleAdornments (domains/world_misc.rs).
         let (wire_lines, wire_texts) = rustudio_engine::runtime::domains::world::misc::wire_geometry(&self.doc);
         lines.extend(wire_lines.into_iter().map(|(pos, color)| LineVertex { pos, color }));
@@ -2417,7 +2418,10 @@ impl Game {
             None => rect,
         };
         let is_powervr = self.renderer.as_ref().is_some_and(|r| r.caps().is_powervr());
-        let mut scale = rustudio_core::rustudio_settings::render_resolution_scale();
+        // Automatic quality can lower 3D resolution when a weak GPU remains
+        // fill-bound after quality level 1 has removed optional render passes.
+        let mut scale = rustudio_core::rustudio_settings::render_resolution_scale()
+            * self.automatic_quality.resolution_scale();
         // On Android fullscreen Playtest (e.g. 2388x1080 = 2.58 Mpx on FHD+ phones),
         // cap default 3D render target to ~1.25 Mpx (~720p-class, matching Roblox Mobile)
         // while keeping 2D UI/HUD crisp at native FHD+.
