@@ -490,6 +490,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Read workspace version
         id: ver
         run: |
@@ -508,6 +510,45 @@ jobs:
           # "SHA256SUMS" to verify the APK before installing it.
           cp SHA256SUMS-android.txt SHA256SUMS
           cat SHA256SUMS-android.txt
+      - name: Build release notes
+        run: |
+          python3 - << 'PY'
+          import re, subprocess
+          from pathlib import Path
+          ver = "${{ steps.ver.outputs.version }}"
+          path = Path("CHANGELOG.md")
+          text = path.read_text(encoding="utf-8") if path.exists() else ""
+          # CHANGELOG.md is "## <heading>" sections; "## v1.1.0-r1 (2026-12-03)"
+          # is keyed by its version, the first word without a leading v.
+          sections, cur = [], None
+          for line in text.splitlines():
+              m = re.match(r"^##\s+(.*)$", line)
+              if m:
+                  cur = (m.group(1).strip(), [])
+                  sections.append(cur)
+              elif cur is not None:
+                  cur[1].append(line)
+          def body_of(pred):
+              for head, lines in sections:
+                  if pred(head):
+                      b = "\n".join(lines).strip()
+                      if b:
+                          return b
+              return ""
+          # 1. the section named after this version, 2. "Unreleased",
+          # 3. the latest commit messages.
+          body = body_of(lambda h: h.split()[0].lstrip("vV") == ver)
+          if not body:
+              body = body_of(lambda h: h.lower().startswith("unreleased"))
+          if not body:
+              log = subprocess.run(
+                  ["git", "log", "-n", "20", "--no-merges", "--pretty=format:- %s"],
+                  capture_output=True, text=True, check=False,
+              ).stdout.strip()
+              body = "### Changes\n" + log if log else "Rustudio " + ver
+          Path("notes.md").write_text(body + "\n", encoding="utf-8")
+          print(body)
+          PY
       - name: Upload APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -522,6 +563,8 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             # Same version pushed again: replace the files in place.
             gh release upload "$TAG" "$APK" "$SUMS" "$SUMS2" --clobber
+            # ... and refresh the notes from CHANGELOG.md too.
+            gh release edit "$TAG" --notes-file notes.md
           else
-            gh release create "$TAG" "$APK" "$SUMS" "$SUMS2" --target "${GITHUB_SHA}" --title "Rustudio $TAG" --generate-notes
+            gh release create "$TAG" "$APK" "$SUMS" "$SUMS2" --target "${GITHUB_SHA}" --title "Rustudio $TAG" --notes-file notes.md
           fi

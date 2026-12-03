@@ -3531,7 +3531,7 @@ impl Editor {
 
     /// Bounding box (min, max) of the selected parts.
     pub fn selection_bounds(&self) -> Option<(Vec3, Vec3)> {
-        let parts = self.selected_parts();
+        let parts = self.selected_parts_shared();
         let mut it = parts.iter().filter_map(|r| self.game.scene.get(*r));
         let first = it.next()?;
         let mut b = crate::viewport::part_aabb(first);

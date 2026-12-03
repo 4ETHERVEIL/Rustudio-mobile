@@ -264,6 +264,11 @@ pub struct GizmoDrag {
     last_good: f32,
     /// Active Animation Editor joint-space drag (updates Motor6D.Transform + live FK).
     joint_drag: Option<JointDragState>,
+    /// The (amount, symmetric, uniform) the parts were last written for. The
+    /// same input gives the same CFrames and Sizes, so a frame where the
+    /// finger rests, or stays inside one snap step, skips the writes: each
+    /// one marks a part dirty (re-upload, shadow refresh).
+    applied: Option<(f32, bool, bool)>,
 }
 
 pub fn fly_boost_at(held: f32) -> f32 {
@@ -541,7 +546,9 @@ impl Editor {
     }
 
     fn gizmo_frame(&self) -> Option<(Vec3, Mat3, Vec3)> {
-        let parts = self.selected_parts();
+        // The shared list: a copy of it per call, several calls a frame, is
+        // one entry per selected part each time.
+        let parts = self.selected_parts_shared();
         if parts.is_empty() {
             return None;
         }
@@ -899,6 +906,7 @@ impl Editor {
             amount: 0.0,
             last_good: 0.0,
             joint_drag,
+            applied: None,
         });
     }
 
@@ -942,6 +950,9 @@ impl Editor {
             Tool::Select | Tool::None | Tool::Transform => return,
         };
         drag.amount = wanted;
+        if drag.joint_drag.is_none() && drag.applied == Some((wanted, symmetric, uniform)) {
+            return;
+        }
         if let Some(jd) = drag.joint_drag.clone() {
             let e_axis = if h.tool == Tool::Rotate {
                 (drag.axes.transpose() * drag.world_axis).normalize_or(Vec3::Z)
@@ -973,7 +984,13 @@ impl Editor {
             self.apply_live_joint_transform(jd.rig_r, jd.motor, new_xf);
             return;
         }
-        let drag = drag.clone();
+        drag.applied = Some((wanted, symmetric, uniform));
+        // Take the drag out for the rest of the frame instead of cloning it
+        // (its `parts` is one entry per selected part): nothing below reads
+        // `self.drag`.
+        let Some(mut drag) = self.drag.take() else {
+            return;
+        };
         let make = |d: f32| gizmo_updates(&drag, dir, d, symmetric, uniform);
         // Collisions: stop short of overlapping (TransformHandlesImplementation
         // ._safelyTransformParts / ExtrudeHandles._binarySearchForGoodPartSize).
@@ -984,10 +1001,8 @@ impl Editor {
         } else {
             wanted
         };
-        if let Some(d) = self.drag.as_mut() {
-            d.last_good = amount;
-        }
         let updates = make(amount);
+        drag.last_good = amount;
         if h.tool != Tool::Scale {
             if let (Some((_, old, _)), Some((_, new, _))) = (drag.parts.first(), updates.first()) {
                 let rot = new.rot * old.rot.transpose();
@@ -995,6 +1010,7 @@ impl Editor {
             }
         }
         let part_refs: Vec<Ref> = updates.iter().map(|(r, _, _)| *r).collect();
+        self.drag = Some(drag);
         self.snapshot_rest_pose_for_parts(&part_refs);
         for (r, xf, size) in updates {
             self.game.doc
@@ -1008,6 +1024,7 @@ impl Editor {
 
     pub(crate) fn duplicate_handle_drag(&mut self, map: &std::collections::HashMap<Ref, Ref>) {
         let Some(d) = self.drag.as_mut() else { return };
+        d.applied = None;
         d.parts.retain_mut(|(r, _, _)| {
             if let Some(copy) = map.get(r) { *r = *copy; true } else { false }
         });
