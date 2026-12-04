@@ -1,18 +1,44 @@
 # Changelog
 
+## v1.1.2 (2026-12-04)
+
+### Diagnosa lag
+- Status bar kanan bawah menampilkan level kualitas aktif dan waktu CPU per frame, misalnya `22 fps · L1 · cpu 18/4 ms` (seluruh frame / hanya tampilan 3D). Kalau waktu CPU jauh lebih kecil dari waktu per frame (1000 dibagi fps), sisanya adalah waktu tunggu GPU atau vsync.
+
+## v1.1.1 (2026-12-03)
+
+### Tombol baru di ribbon (tanpa keyboard)
+- Undo, Redo, dan tombol Multi untuk memilih beberapa part dengan sentuhan, tersedia di semua tab.
+- Tab Home: Insert, Ungroup, Paste, Copy, Cut, Duplicate, Delete, Select All, Focus, Rename, serta pilih Parent dan Children.
+- Tab Model: Ungroup, Union, Intersect, Negate, Separate, Local/World, Collisions, Join, Rotate 90, Tilt 90, dan Focus.
+- Saat memindahkan part dengan jari, muncul tombol Turn dan Tilt sebagai pengganti tombol R dan T.
+
+### Performa
+- Menggeser part dan memakai handle Move, Scale, dan Rotate tidak lagi melakukan perhitungan ulang saat jari diam.
+- Pengaturan awal di Android: kualitas Automatic, resolusi 3D 75%, dan vsync aktif (berlaku untuk instalasi baru).
+- Kualitas Automatic sekarang menargetkan sekitar 60 fps di Android.
+- Status bar menampilkan level kualitas dan waktu frame untuk membantu mencari penyebab lag.
+
+### Pembaruan dan rilis
+- Pengecekan update dan layar What's New sekarang membaca repo ini.
+- File SHA256SUMS ikut diunggah di setiap rilis, jadi tombol Update Now bisa memverifikasi APK.
+- APK ditandatangani dengan kunci tetap, sehingga update berikutnya bisa dipasang di atas versi lama.
+
 ## Unreleased
-
-## v1.1.0-r3 (2026-12-04)
-
-### Mobile performance
-- Automatic quality now lowers the 3D viewport resolution when frame times remain slow after optional rendering passes are disabled. It recovers gradually when frame times improve; editor UI remains at native resolution.
-- Version `1.1.0-r3` (`Cargo.toml`, `manifest.yaml` version code `16842774`, and workspace entries in `Cargo.lock`).
 
 ## v1.1.0-r2 (2026-12-03)
 
-### Finding what is slow
-- **Status bar quality readout**: the bottom-right now reads `13 fps · L3 77/12 ms`: the active quality level (or `Custom`), the mean frame interval and the mean render time of the recent frames. When the first number is far above the second, the time goes to something other than drawing the 3D view (UI, scene updates, waiting), which is what a profile needs to know before the next optimisation. Send a screenshot of it while dragging.
-- Version `1.1.0-r2` (`Cargo.toml`, `manifest.yaml` with `version_code` 16842773, `Cargo.lock`).
+### Diagnosa lag
+- Status bar kanan bawah sekarang menampilkan level kualitas aktif serta waktu CPU per frame, misalnya `22 fps · L1 · cpu 18/4 ms` (seluruh frame / hanya tampilan 3D). Kalau waktu CPU jauh lebih kecil dari waktu per frame (1000 dibagi fps), sisanya adalah waktu tunggu GPU atau vsync.
+
+### Performa
+- Handle Move, Scale, dan Rotate tidak lagi menulis ulang semua part terpilih saat jari diam atau masih dalam satu langkah snap.
+- Menggeser part langsung dengan jari tidak menghitung ulang kalau posisi jari dan kamera tidak berubah.
+- Salinan data drag tiap frame dihapus, dan daftar part terpilih tidak lagi disalin berulang saat menghitung posisi gizmo.
+
+### Pembaruan dan rilis
+- Catatan rilis di GitHub dan layar What's New sekarang diambil otomatis dari CHANGELOG.md.
+- Versi 1.1.0-r2.
 
 ## v1.1.0-r1 (2026-12-03)
 

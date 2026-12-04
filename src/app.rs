@@ -338,6 +338,10 @@ pub struct Editor {
     pub harness: Harness,
     pub last_frame: Instant,
     pub fps: f32,
+    /// Smoothed CPU time of one `RustudioApp::frame` (building the UI and
+    /// encoding the 3D view), in ms. The status bar shows it beside the frame
+    /// rate: far below the frame interval means the wait is the GPU or vsync.
+    pub frame_cpu_ms: f32,
     pub confirm_discard: Option<PendingAction>,
     /// Selection as of the last Explorer sync.
     pub last_selection: Vec<Ref>,
@@ -638,6 +642,7 @@ impl RustudioApp {
             harness,
             last_frame: Instant::now(),
             fps: 0.0,
+            frame_cpu_ms: 0.0,
             confirm_discard: None,
             last_selection: Vec::new(),
             auto_zoom: false,
@@ -3890,7 +3895,7 @@ impl Editor {
                 "Snap off".into()
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(if self.fps >= 0.5 { format!("{:.0} fps · {}", self.fps, self.game.quality_readout()) } else { "idle".into() }).color(theme::current().text_dim));
+                ui.label(RichText::new(if self.fps >= 0.5 { format!("{:.0} fps · {} · cpu {:.0}/{:.0} ms", self.fps, self.game.quality_readout(), self.frame_cpu_ms, self.game.view_cpu_ms()) } else { "idle".into() }).color(theme::current().text_dim));
             });
         });
     }
@@ -5184,8 +5189,17 @@ impl RustudioApp {
         }
     }
 
-    /// One frame, in eframe's window or offscreen (src/offscreen.rs).
+    /// One frame, in eframe's window or offscreen (src/offscreen.rs), timed
+    /// for the status bar's CPU readout.
     pub fn frame(&mut self, ui: &mut egui::Ui) {
+        let started = Instant::now();
+        self.frame_inner(ui);
+        let ms = started.elapsed().as_secs_f32() * 1_000.0;
+        let prev = self.ed.frame_cpu_ms;
+        self.ed.frame_cpu_ms = if prev <= 0.0 { ms } else { prev * 0.8 + ms * 0.2 };
+    }
+
+    fn frame_inner(&mut self, ui: &mut egui::Ui) {
         // A display frame ends here and the next begins (the profiler gathers
         // every thread's records at this boundary).
         #[cfg(not(target_os = "android"))]
